@@ -108,7 +108,10 @@ List<SlashCommand> filterSlashCommands(String query) {
 }
 
 /// 菜单面板：纯展示，选中项高亮，hover/点击回调给编辑器。
-class SlashMenuPanel extends StatelessWidget {
+///
+/// 键盘 ↑↓ 由 editor.dart 驱动 selectedIndex；面板内部用 ScrollController
+/// 在选中项变化时 ensureVisible（maxHeight 324 可滚动，否则屏幕外项选不到）。
+class SlashMenuPanel extends StatefulWidget {
   const SlashMenuPanel({
     super.key,
     required this.commands,
@@ -126,15 +129,69 @@ class SlashMenuPanel extends StatelessWidget {
   static const double itemHeight = 36;
   static const double maxHeight = 324;
 
+  /// 「转换为」标题行固定高度（ensureVisible 偏移计算依赖）。
+  static const double headerHeight = 26;
+
+  /// 列表上下 padding（同上，参与偏移计算）。
+  static const double listPadding = 5;
+
+  @override
+  State<SlashMenuPanel> createState() => _SlashMenuPanelState();
+}
+
+class _SlashMenuPanelState extends State<SlashMenuPanel> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant SlashMenuPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedIndex != oldWidget.selectedIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _ensureVisible(widget.selectedIndex);
+      });
+    }
+  }
+
+  /// 选中项滚动进可视区（100ms ease-out，design.md §5.4）。
+  void _ensureVisible(int index) {
+    if (index < 0 || index >= widget.commands.length) return;
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final itemTop = SlashMenuPanel.listPadding +
+        SlashMenuPanel.headerHeight +
+        index * SlashMenuPanel.itemHeight;
+    final itemBottom = itemTop + SlashMenuPanel.itemHeight;
+    var target = pos.pixels;
+    if (itemTop < pos.pixels) {
+      target = itemTop - SlashMenuPanel.listPadding;
+    } else if (itemBottom > pos.pixels + pos.viewportDimension) {
+      target = itemBottom - pos.viewportDimension + SlashMenuPanel.listPadding;
+    }
+    target = target.clamp(0.0, pos.maxScrollExtent);
+    if ((target - pos.pixels).abs() < 0.5) return;
+    _scroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 100),
+      curve: Curves.easeOut,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
+    final empty = widget.commands.isEmpty;
     return Material(
       color: Colors.transparent,
       child: Container(
-        width: width,
-        constraints: const BoxConstraints(maxHeight: maxHeight),
+        width: SlashMenuPanel.width,
+        constraints: const BoxConstraints(maxHeight: SlashMenuPanel.maxHeight),
         decoration: BoxDecoration(
           color: appColors.surfaceRaised,
           borderRadius: BorderRadius.circular(6),
@@ -150,31 +207,56 @@ class SlashMenuPanel extends StatelessWidget {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(6),
           child: ListView.builder(
+            controller: _scroll,
             shrinkWrap: true,
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            itemCount: commands.length + 1,
+            padding: const EdgeInsets.symmetric(
+              vertical: SlashMenuPanel.listPadding,
+            ),
+            itemCount: empty ? 2 : widget.commands.length + 1,
             itemBuilder: (context, i) {
               if (i == 0) {
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-                  child: Text(
-                    '转换为',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: appColors.textTertiary,
+                return SizedBox(
+                  height: SlashMenuPanel.headerHeight,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                    child: Text(
+                      '转换为',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: appColors.textTertiary,
+                      ),
+                    ),
+                  ),
+                );
+              }
+              // 过滤无匹配：保留菜单显示「无结果」空态行（不闪烁关闭）。
+              if (empty) {
+                return SizedBox(
+                  height: SlashMenuPanel.itemHeight,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 17),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '无匹配的命令',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: appColors.textTertiary,
+                        ),
+                      ),
                     ),
                   ),
                 );
               }
               final index = i - 1;
-              final cmd = commands[index];
-              final selected = index == selectedIndex;
+              final cmd = widget.commands[index];
+              final selected = index == widget.selectedIndex;
               return _SlashMenuItem(
                 command: cmd,
                 selected: selected,
-                onTap: () => onSelect(cmd),
-                onHover: () => onHover(index),
+                onTap: () => widget.onSelect(cmd),
+                onHover: () => widget.onHover(index),
               );
             },
           ),
@@ -184,7 +266,8 @@ class SlashMenuPanel extends StatelessWidget {
   }
 }
 
-class _SlashMenuItem extends StatelessWidget {
+/// 单条菜单项：hover 高亮 + pressed 按下态（design.md §5.4 两态要求）。
+class _SlashMenuItem extends StatefulWidget {
   const _SlashMenuItem({
     required this.command,
     required this.selected,
@@ -198,21 +281,37 @@ class _SlashMenuItem extends StatelessWidget {
   final VoidCallback onHover;
 
   @override
+  State<_SlashMenuItem> createState() => _SlashMenuItemState();
+}
+
+class _SlashMenuItemState extends State<_SlashMenuItem> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return MouseRegion(
-      onEnter: (_) => onHover(),
+      onEnter: (_) => widget.onHover(),
       child: GestureDetector(
         // Quill 编辑器持有焦点；用 onTapDown 抢在焦点系统之前应用命令。
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => onTap(),
+        onTapDown: (_) {
+          setState(() => _pressed = true);
+          widget.onTap();
+        },
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
         child: Container(
           height: SlashMenuPanel.itemHeight,
           margin: const EdgeInsets.symmetric(horizontal: 5),
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
-            color: selected ? appColors.surfaceHover : Colors.transparent,
+            color: _pressed
+                ? appColors.rowSelected // 按下态（bg-active）
+                : widget.selected
+                ? appColors.surfaceHover
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(4),
           ),
           child: Row(
@@ -227,7 +326,7 @@ class _SlashMenuItem extends StatelessWidget {
                   border: Border.all(color: colors.outline),
                 ),
                 child: Icon(
-                  command.icon,
+                  widget.command.icon,
                   size: 14,
                   color: colors.onSurfaceVariant,
                 ),
@@ -235,13 +334,13 @@ class _SlashMenuItem extends StatelessWidget {
               const SizedBox(width: 9),
               Expanded(
                 child: Text(
-                  command.label,
+                  widget.command.label,
                   style: TextStyle(fontSize: 13, color: colors.onSurface),
                 ),
               ),
-              if (command.hint.isNotEmpty)
+              if (widget.command.hint.isNotEmpty)
                 Text(
-                  command.hint,
+                  widget.command.hint,
                   style: TextStyle(
                     fontSize: 12,
                     fontFamily: 'Menlo',

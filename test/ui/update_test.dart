@@ -138,6 +138,8 @@ void main() {
     // 第二步：确认下载 → ready
     await tester.tap(find.text('下载并安装 v1.1.0'));
     await settle(tester);
+    // 旧 toast（发现新版本）走 150ms 淡出替换流程，推进 fake clock 后新 toast 才上树。
+    await tester.pump(const Duration(milliseconds: 250));
     expect(checker.status.value, UpdateStatus.ready);
     expect(find.text('v1.1.0 已下载并通过校验'), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));

@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import '../app.dart' show appColorsOf;
 import '../core/app_logger.dart';
@@ -189,10 +190,7 @@ class _HomeState extends State<_Home> {
                     ),
                   ),
                   const Spacer(),
-                  _ViewToggle(
-                    view: _view,
-                    onChanged: _setView,
-                  ),
+                  _ViewToggle(view: _view, onChanged: _setView),
                   const SizedBox(width: 4),
                   ZzIconButton(
                     tooltip: '新建笔记本',
@@ -213,9 +211,7 @@ class _HomeState extends State<_Home> {
               child: loading
                   ? const Center(child: CircularProgressIndicator())
                   : notebooks.isEmpty
-                  ? _EmptyHome(
-                      onCreate: widget.onNewNotebook,
-                    )
+                  ? _EmptyHome(onCreate: widget.onNewNotebook)
                   : _view == _HomeView.grid
                   ? _GridHome(
                       notebooks: notebooks,
@@ -241,6 +237,7 @@ class _HomeState extends State<_Home> {
 
 /// 右上角视图切换（grid / list）：单图标，点击切换并带过渡动画；
 /// 当前视图网格 → 图标 grid_view（点击去列表），反之亦然。tooltip 提示目标视图。
+/// hover/pressed 两态经 ZzPressable（全局 NoSplash，InkWell 无按压反馈）。
 class _ViewToggle extends StatelessWidget {
   const _ViewToggle({required this.view, required this.onChanged});
 
@@ -250,21 +247,27 @@ class _ViewToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final appColors = appColorsOf(context);
     final gridActive = view == _HomeView.grid;
     return Tooltip(
       message: gridActive ? '列表视图' : '网格视图',
-      child: InkWell(
+      child: ZzPressable(
         onTap: () => onChanged(gridActive ? _HomeView.list : _HomeView.grid),
-        borderRadius: BorderRadius.circular(4),
-        child: Container(
+        builder: (context, hover, pressed) => Container(
           width: 36,
           height: 30,
           decoration: BoxDecoration(
+            color: pressed
+                ? appColors.rowSelected
+                : hover
+                ? appColors.surfaceHover
+                : Colors.transparent,
             border: Border.all(color: colors.outline),
             borderRadius: BorderRadius.circular(4),
           ),
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
+            // 150ms ease-out 上限（design.md §5.4）。
+            duration: const Duration(milliseconds: 150),
             switchInCurve: Curves.easeOut,
             switchOutCurve: Curves.easeIn,
             transitionBuilder: (child, animation) => ScaleTransition(
@@ -381,8 +384,9 @@ class _NameDialog extends StatefulWidget {
 }
 
 class _NameDialogState extends State<_NameDialog> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initial);
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
   final FocusNode _focus = FocusNode();
 
   @override
@@ -419,10 +423,7 @@ class _NameDialogState extends State<_NameDialog> {
           children: [
             Text(
               widget.title,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 14),
             ZzTextField(
@@ -446,7 +447,8 @@ class _NameDialogState extends State<_NameDialog> {
                   const SizedBox(width: 4),
                   ZzButton.primary(
                     label: '确定',
-                    onPressed: () => Navigator.of(context).pop(_controller.text),
+                    onPressed: () =>
+                        Navigator.of(context).pop(_controller.text),
                   ),
                 ],
               ),
@@ -500,10 +502,7 @@ class _NotebookCard extends StatelessWidget {
                   ),
                 ),
               ),
-              _CardMenu(
-                onRename: onRename,
-                onDelete: onDelete,
-              ),
+              _CardMenu(onRename: onRename, onDelete: onDelete),
             ],
           ),
           const Spacer(),
@@ -560,10 +559,7 @@ class _NotebookRow extends StatelessWidget {
             style: TextStyle(fontSize: 12, color: appColors.textTertiary),
           ),
           const SizedBox(width: 4),
-          _CardMenu(
-            onRename: onRename,
-            onDelete: onDelete,
-          ),
+          _CardMenu(onRename: onRename, onDelete: onDelete),
         ],
       ),
     );
@@ -593,7 +589,9 @@ class _CardMenu extends StatelessWidget {
   }
 }
 
-/// 卡片容器：hover 阴影 + 边框，点击反馈。
+/// 卡片容器：hover 阴影 + 边框，点击反馈；键盘可操作（FocusableActionDetector：
+/// 方向键在书架内遍历焦点、Enter/Space 打开），焦点态 accent 1px 描边
+/// （用主题 accent，不新建 token）。
 class _HoverCard extends StatefulWidget {
   const _HoverCard({required this.onTap, required this.child});
 
@@ -607,15 +605,31 @@ class _HoverCard extends StatefulWidget {
 class _HoverCardState extends State<_HoverCard> {
   bool _hover = false;
   bool _pressed = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
+    return FocusableActionDetector(
+      onShowHoverHighlight: (hover) => setState(() => _hover = hover),
+      onShowFocusHighlight: (focus) => setState(() => _focused = focus),
+      mouseCursor: SystemMouseCursors.click,
+      // Enter/Space 打开（方向键遍历走 WidgetsApp 默认 DirectionalFocusIntent，
+      // 卡片在网格/列表的自然阅读序内可上下左右移动焦点）。
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+      },
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap();
+            return null;
+          },
+        ),
+      },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: (_) => setState(() => _pressed = true),
@@ -628,13 +642,16 @@ class _HoverCardState extends State<_HoverCard> {
           decoration: BoxDecoration(
             // Notion 灰阶（design.md §2/§3）：hover 轻背景 + divider 描边 +
             // 0 4px 12px rgba(0,0,0,0.1) 阴影；不用 accent 描边。
+            // 焦点态例外：accent 1px 描边（键盘可达性，§5.4）。
             color: _pressed
                 ? appColors.rowSelected
                 : _hover
                 ? appColors.surfaceHover
                 : appColors.surfaceRaised,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: colors.outline),
+            border: Border.all(
+              color: _focused ? colors.primary : colors.outline,
+            ),
             boxShadow: _hover
                 ? const [
                     BoxShadow(
@@ -652,7 +669,7 @@ class _HoverCardState extends State<_HoverCard> {
   }
 }
 
-/// 列表行容器。
+/// 列表行容器：键盘可操作（同 [_HoverCard]，焦点态 accent 1px 描边）。
 class _HoverRow extends StatefulWidget {
   const _HoverRow({required this.onTap, required this.child});
 
@@ -666,14 +683,29 @@ class _HoverRow extends StatefulWidget {
 class _HoverRowState extends State<_HoverRow> {
   bool _hover = false;
   bool _pressed = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
+    return FocusableActionDetector(
+      onShowHoverHighlight: (hover) => setState(() => _hover = hover),
+      onShowFocusHighlight: (focus) => setState(() => _focused = focus),
+      mouseCursor: SystemMouseCursors.click,
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+      },
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap();
+            return null;
+          },
+        ),
+      },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: (_) => setState(() => _pressed = true),
@@ -690,6 +722,9 @@ class _HoverRowState extends State<_HoverRow> {
                 ? appColors.surfaceHover
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
+            border: _focused
+                ? Border.all(color: colors.primary)
+                : Border.all(color: Colors.transparent),
           ),
           child: widget.child,
         ),
@@ -711,8 +746,11 @@ class _EmptyHome extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.menu_book_outlined,
-              size: 40, color: appColors.textTertiary),
+          Icon(
+            Icons.menu_book_outlined,
+            size: 40,
+            color: appColors.textTertiary,
+          ),
           const SizedBox(height: 10),
           Text(
             '还没有笔记本',

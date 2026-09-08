@@ -13,6 +13,7 @@ import 'package:zi_zai/app.dart';
 import 'package:zi_zai/core/db.dart';
 import 'package:zi_zai/state/library_controller.dart';
 import 'package:zi_zai/state/settings_controller.dart';
+import 'package:zi_zai/ui/slash_menu.dart';
 
 void main() {
   setUpAll(() {
@@ -142,15 +143,84 @@ void main() {
     expect(controller.document.toPlainText(), '/todo\n');
   });
 
+  testWidgets('斜杠菜单：过滤无匹配保留菜单显示空态，删字自然恢复', (tester) async {
+    final (library, settings, _, _) = (await tester.runAsync(() => makeApp()))!;
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
+    await tester.pump();
+
+    final controller = await focusEditor(tester);
+    controller.replaceText(0, 0, '/', const TextSelection.collapsed(offset: 1));
+    await tester.pump();
+    await tester.pump();
+
+    // 输入无匹配查询 → 菜单不关闭，显示「无匹配的命令」空态行。
+    controller.replaceText(
+      1,
+      0,
+      'zzz',
+      const TextSelection.collapsed(offset: 4),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('转换为'), findsOneWidget);
+    expect(find.text('无匹配的命令'), findsOneWidget);
+    expect(find.text('标题 1'), findsNothing);
+
+    // 空态时 ↓/Enter 不误选（无选中项），Esc 正常关闭。
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(find.text('转换为'), findsOneWidget);
+    expect(controller.document.toPlainText(), '/zzz\n');
+
+    // 删字出现匹配 → 空态消失，命令恢复。
+    controller.replaceText(1, 3, '', const TextSelection.collapsed(offset: 1));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('无匹配的命令'), findsNothing);
+    expect(find.text('标题 1'), findsOneWidget);
+  });
+
+  testWidgets('斜杠菜单：键盘选到屏幕外项自动滚动进可视区', (tester) async {
+    final (library, settings, _, _) = (await tester.runAsync(() => makeApp()))!;
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
+    await tester.pump();
+
+    final controller = await focusEditor(tester);
+    controller.replaceText(0, 0, '/', const TextSelection.collapsed(offset: 1));
+    await tester.pump();
+    await tester.pump();
+
+    final scrollable = find
+        .descendant(of: find.byType(SlashMenuPanel), matching: find.byType(Scrollable))
+        .first;
+    expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
+
+    // ↓×8 选到最后一项「代码块」（9 项超出 maxHeight 324 可滚动高度）。
+    for (var i = 0; i < 8; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(
+      tester.state<ScrollableState>(scrollable).position.pixels,
+      greaterThan(0),
+      reason: '键盘选中屏幕外项时面板应自动滚动',
+    );
+  });
+
   testWidgets('顶栏标题：点击后编辑改名入库并同步侧栏', (tester) async {
     final (library, settings, db, docId) = (await tester.runAsync(
       () => makeApp(),
     ))!;
-    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
+    // 窗口尺寸在首帧前设定：避免 pumpWidget 后改尺寸触发 AnimatedSize
+    // 尺寸动画，顶栏在动画中错位导致 tap 不命中。
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
     await tester.pump();
 
     // 正文区域不再渲染大标题；顶栏标题点击后才出现紧凑输入框。
@@ -177,11 +247,13 @@ void main() {
     await tester.runAsync(
       () => library.createDocument(library.notebooks.single.id, title: '已存在章节'),
     );
-    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
+    // 窗口尺寸在首帧前设定：避免 pumpWidget 后改尺寸触发 AnimatedSize
+    // 尺寸动画，顶栏在动画中错位导致 tap 不命中。
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
     await tester.pump();
 
     await tester.tap(find.byTooltip('编辑标题'));

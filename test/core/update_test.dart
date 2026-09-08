@@ -11,6 +11,28 @@ import 'package:zi_zai/core/update.dart';
 String sha256Of(String content) =>
     crypto.sha256.convert(utf8.encode(content)).toString();
 
+/// 分块下发响应体：验证流式下载的逐块 progress（可注入 contentLength=null
+/// 模拟 chunked 无总长）。
+class _ChunkedClient extends http.BaseClient {
+  _ChunkedClient(this.body, {this.contentLength});
+
+  final List<int> body;
+
+  /// null = 模拟 chunked 响应（无 content-length，progress 应降级不确定条）。
+  final int? contentLength;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    assert(body.length >= 20, '分块测试体至少 20 字节（5+7+8）');
+    final stream = Stream<List<int>>.fromIterable([
+      body.sublist(0, 5),
+      body.sublist(5, 12),
+      body.sublist(12),
+    ]);
+    return http.StreamedResponse(stream, 200, contentLength: contentLength);
+  }
+}
+
 /// 内存更新源：update.json + 安装包。
 class FakeUpdateServer {
   FakeUpdateServer({
@@ -145,6 +167,43 @@ void main() {
         m.platforms['macos']!.sha256,
       );
       expect(await file.readAsString(), 'fake-installer-bytes');
+    });
+
+    test('流式下载按 content-length 逐块上报 0-1 进度', () async {
+      // 分 3 块下发（5+7+8=20 字节）：progress 依次 0.25 → 0.6 → 1.0。
+      final body = utf8.encode('fake-installer-bytes');
+      final sha = sha256Of('fake-installer-bytes');
+      final c = UpdateChecker(
+        httpClient: _ChunkedClient(body, contentLength: body.length),
+        updateUrl: 'http://fake/update.json',
+        appVersion: '1.0.0',
+        dbSchemaVersion: 1,
+        installDir: tempDir,
+      );
+      final seen = <double?>[];
+      c.progress.addListener(() => seen.add(c.progress.value));
+      final file = await c.download('http://fake/zizai-1.1.0-macos.zip', sha);
+      expect(await file.readAsString(), 'fake-installer-bytes');
+      expect(seen, hasLength(3));
+      expect(seen[0]!, closeTo(0.25, 0.001));
+      expect(seen[1]!, closeTo(0.6, 0.001));
+      expect(seen[2]!, 1.0);
+      expect(c.progress.value, 1.0);
+    });
+
+    test('无 content-length → progress 置 null（UI 降级不确定条）', () async {
+      final body = utf8.encode('fake-installer-bytes');
+      final sha = sha256Of('fake-installer-bytes');
+      final c = UpdateChecker(
+        httpClient: _ChunkedClient(body, contentLength: null),
+        updateUrl: 'http://fake/update.json',
+        appVersion: '1.0.0',
+        dbSchemaVersion: 1,
+        installDir: tempDir,
+      );
+      final file = await c.download('http://fake/zizai-1.1.0-macos.zip', sha);
+      expect(await file.readAsString(), 'fake-installer-bytes');
+      expect(c.progress.value, isNull);
     });
 
     test('sha256 不符 → 拒绝安装并报错', () async {

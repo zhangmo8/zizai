@@ -55,11 +55,13 @@ void main() {
     LibraryController library,
     SettingsController settings,
   ) async {
-    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
+    // 尺寸在首帧前设定：避免 pumpWidget 后改尺寸触发 AnimatedSize 动画
+    // （门控/侧栏槽位），点击目标在动画中错位。
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
     await tester.pump();
   }
 
@@ -125,7 +127,7 @@ void main() {
     expect(settings.settings.theme, 'dark');
   });
 
-  testWidgets('字号 Slider 拖动 → fontSize 更新 + 预览字号同步', (tester) async {
+  testWidgets('字号 Slider：拖动仅内存预览，松手（onChangeEnd）才落盘', (tester) async {
     final (library, settings) = (await tester.runAsync(() => makeApp()))!;
     await pumpApp(tester, library, settings);
     await openSettings(tester);
@@ -136,15 +138,18 @@ void main() {
     final material = tester.widget<Slider>(slider);
     material.onChanged?.call(before + 2);
     await tester.pump();
-    // 让真实异步写库完成（sqflite 事务在 FakeAsync 内不会自行结束）
-    await drain(tester);
-    expect(settings.settings.fontSize, greaterThan(before));
-
-    // 预览文本应用了字号
+    // onChanged 只走内存预览：控制器值未变（不写库），预览文本已应用。
+    expect(settings.settings.fontSize, before);
     final preview = tester.widget<Text>(find.textContaining('预览：'));
-    expect(preview.style?.fontSize, settings.settings.fontSize);
-    // 排空 sqflite 落库队列（见「恢复默认」测试注释），避免定时器残留 flake。
+    expect(preview.style?.fontSize, before + 2);
+
+    // 松手 → 一次性落盘。
+    material.onChangeEnd?.call(before + 2);
+    await drain(tester);
+    expect(settings.settings.fontSize, before + 2);
+    // 持久化：重新加载
     await tester.runAsync(() => settings.load());
+    expect(settings.settings.fontSize, before + 2);
   });
 
   testWidgets('每日目标输入 → 状态栏进度即时刷新', (tester) async {
@@ -165,7 +170,7 @@ void main() {
     expect(find.text('今日 0/3000'), findsOneWidget);
   });
 
-  testWidgets('非法目标输入不生效', (tester) async {
+  testWidgets('非法目标输入不生效并亮范围提示', (tester) async {
     final (library, settings) = (await tester.runAsync(() => makeApp()))!;
     await pumpApp(tester, library, settings);
     await openBookSettings(tester);
@@ -175,6 +180,25 @@ void main() {
     await tester.pumpAndSettle();
     final notebookId = library.currentNotebook!.id;
     expect(settings.goalForNotebook(notebookId).words, 2000); // 不变
+    // 不再静默丢弃：danger 描边 + 行内范围提示。
+    final context = tester.element(goalFieldFinder);
+    final danger = Theme.of(context).colorScheme.error;
+    final goalTextField = tester.widget<TextField>(goalFieldFinder);
+    expect(goalTextField.decoration?.enabledBorder?.borderSide.color, danger);
+    expect(find.text('范围 100–50000'), findsOneWidget);
+  });
+
+  testWidgets('每日目标失焦提交：合法值落库', (tester) async {
+    final (library, settings) = (await tester.runAsync(() => makeApp()))!;
+    await pumpApp(tester, library, settings);
+    await openBookSettings(tester);
+    final notebookId = library.currentNotebook!.id;
+
+    // 失焦提交（此前只在回车时落库，失焦即丢）：模拟用户点击别处收起键盘。
+    await tester.enterText(goalFieldFinder, '3000');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await drain(tester);
+    expect(settings.goalForNotebook(notebookId).words, 3000);
   });
 
   testWidgets('笔记本目标可关闭，关闭后状态栏隐藏进度', (tester) async {
@@ -261,7 +285,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light(),
-        home: Scaffold(body: SettingsView(settings: settings, library: library)),
+        home: Scaffold(
+          body: SettingsView(settings: settings, library: library),
+        ),
       ),
     );
     await tester.pump();

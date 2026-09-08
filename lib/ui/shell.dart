@@ -22,6 +22,7 @@ import '../state/library_controller.dart';
 import '../state/mcp_controller.dart';
 import '../state/settings_controller.dart';
 import '../util/ime_state.dart';
+import '../util/platform.dart';
 import 'book_search_dialog.dart';
 import 'book_settings.dart';
 import 'editor.dart';
@@ -30,7 +31,9 @@ import 'settings_view.dart';
 import 'sidebar.dart';
 import 'word_distribution_dialog.dart';
 
-const double _desktopSidebarWidth = 260;
+/// macOS 标题栏融合（titlebarAppearsTransparent）：侧栏顶部为交通灯
+/// 预留的安全区高度，仅 macOS 桌面且侧栏可见时生效。
+const double _macOsTitlebarInset = 28;
 const double _androidDrawerWidth = 340;
 const double _desktopBreakpoint = 800;
 
@@ -75,6 +78,19 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   bool _sidebarVisible = true;
   bool _focusMode = false;
+
+  // ── 侧栏拖拽调宽（仅桌面）──
+  /// 拖拽中的实时宽度（null = 非拖拽态；拖拽期间 AnimatedSize 时长置 0）。
+  double? _sidebarDragWidth;
+
+  /// 拖拽起点的指针全局 X 与起始宽度（update 换算用）。
+  double? _dragStartPointerX;
+  double? _dragStartWidth;
+
+  /// 调宽手柄 hover 态（显 hairline 反馈）。
+  bool _resizeHandleHover = false;
+
+  bool get _sidebarResizing => _sidebarDragWidth != null;
 
   /// Android Drawer 的 Scaffold（顶栏按钮打开 Drawer 用）。
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -149,6 +165,18 @@ class _ShellState extends State<Shell> {
       if (!_focusMode) _openBookSearch();
       return true;
     }
+    // ⌥↑/⌥↓（Windows Alt+↑/↓）：按展示序切上一/下一章。仅带 ⌥ 修饰时触发，
+    // 编辑器内普通方向键（无修饰）仍由 Quill 消费移动光标，互不冲突；
+    // HardwareKeyboard handler 先于焦点系统分发，返回 true 即吞掉事件。
+    if ((key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) &&
+        kb.isAltPressed &&
+        !mod &&
+        !kb.isShiftPressed) {
+      // 焦点在普通输入框（重命名/设置表单）时让位，不抢切章。
+      if (_plainTextFieldFocused()) return false;
+      _stepChapter(key == LogicalKeyboardKey.arrowUp ? -1 : 1);
+      return true;
+    }
     if (key == LogicalKeyboardKey.escape) {
       if (_focusMode) {
         setState(() => _focusMode = false);
@@ -215,6 +243,27 @@ class _ShellState extends State<Shell> {
   /// 返回笔记本管理页：先落盘当前缓冲，再关闭当前书；门控据此切回 LibraryHome。
   Future<void> _goBack() async {
     await widget.library.closeNotebook();
+  }
+
+  /// 按展示序切换上一/下一章（⌥↑/⌥↓）。
+  ///
+  /// 展示序 = 数据序按「章节排序」方向排好（倒序时最新章在上）。
+  /// 侧边栏监听 currentDocument 变化后 post-frame 滚动定位选中行（§ensureVisible）。
+  void _stepChapter(int step) {
+    final nb = widget.library.currentNotebook;
+    if (nb == null) return;
+    final docs = widget.library.documentsOf(nb.id);
+    if (docs.isEmpty) return;
+    final ordered = widget.settings.docsAscending(nb.id)
+        ? docs
+        : docs.reversed.toList();
+    final curId = widget.library.currentDocument?.id;
+    final index = ordered.indexWhere((d) => d.id == curId);
+    // 无当前文档时视作「首章之前」，↑/↓ 都落到第一项；越界 clamp 到端点。
+    final nextIndex = (index < 0 ? 0 : index + step)
+        .clamp(0, ordered.length - 1);
+    if (nextIndex == index) return; // 已在端点：不动
+    unawaited(widget.library.switchDocument(ordered[nextIndex].id));
   }
 
   /// Android 系统返回键（PopScope 拦截后回调；路由无法 pop，didPop 恒为 false）。
@@ -307,26 +356,14 @@ class _ShellState extends State<Shell> {
             if (desktop) {
               // 桌面形态无 Scaffold，需显式 Material 祖先；Notion 风格为固定
               // 低对比侧栏 + 干净纸张编辑区，不使用渐变/毛玻璃。
-              final appColors = appColorsOf(context);
               return Material(
                 color: Theme.of(context).scaffoldBackgroundColor,
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_sidebarVisible && !_focusMode) ...[
-                      SizedBox(
-                        width: _desktopSidebarWidth,
-                        child: GlassSurface(
-                          color: appColors.sidebar,
-                          border: Border(
-                            right: BorderSide(
-                              color: Theme.of(context).colorScheme.outline,
-                            ),
-                          ),
-                          child: sidebar,
-                        ),
-                      ),
-                    ],
+                    _buildSidebarSlot(context, sidebar),
+                    if (_sidebarVisible && !_focusMode)
+                      _buildSidebarResizeHandle(context),
                     Expanded(child: editor),
                   ],
                 ),
@@ -350,6 +387,106 @@ class _ShellState extends State<Shell> {
           },
         );
       },
+    );
+  }
+
+  /// 桌面侧栏槽位：宽度跟随设置（settings.sidebarWidth），显隐/宽度变化
+  /// 统一走 AnimatedSize（150ms easeOut）——Cmd+B、进出沉浸、拖拽调宽时
+  /// 编辑区不再跳变。拖拽调宽期间时长置 0 保证跟手。
+  /// Android Drawer 分支不经过此处。
+  Widget _buildSidebarSlot(BuildContext context, Widget sidebar) {
+    final visible = _sidebarVisible && !_focusMode;
+    // 拖拽中用本地实时宽度（每帧跟手）；静止时用持久化设置值。
+    final width = _sidebarResizing
+        ? _sidebarDragWidth!
+        : widget.settings.sidebarWidth;
+    return AnimatedSize(
+      duration: _sidebarResizing
+          ? Duration.zero
+          : const Duration(milliseconds: 150),
+      curve: Curves.easeOut,
+      alignment: Alignment.centerLeft,
+      child: !visible
+          ? const SizedBox(width: 0)
+          : SizedBox(
+              width: width,
+              child: GlassSurface(
+                color: appColorsOf(context).sidebar,
+                border: Border(
+                  right: BorderSide(
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+                ),
+                child: _wrapMacOsTitlebarInset(sidebar),
+              ),
+            ),
+    );
+  }
+
+  /// macOS 标题栏融合：透明标题栏后系统交通灯叠在窗口左上，侧栏可见时
+  /// 给侧栏顶部留出安全区（约 28px），正文区域不动；不加自定义标题文字。
+  Widget _wrapMacOsTitlebarInset(Widget sidebar) {
+    if (!isMacOS) return sidebar;
+    return Column(
+      children: [
+        const SizedBox(height: _macOsTitlebarInset),
+        Expanded(child: sidebar),
+      ],
+    );
+  }
+
+  /// 侧栏与编辑区之间的调宽手柄（4px 命中区）：hover/拖拽时显 1px hairline
+  /// 反馈，光标变 resize；拖拽实时跟手，松手（drag end）持久化到设置。
+  Widget _buildSidebarResizeHandle(BuildContext context) {
+    final highlight = _resizeHandleHover || _sidebarResizing;
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeLeftRight,
+      onEnter: (_) => setState(() => _resizeHandleHover = true),
+      onExit: (_) => setState(() => _resizeHandleHover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragStart: (details) {
+          _dragStartPointerX = details.globalPosition.dx;
+          _dragStartWidth = widget.settings.sidebarWidth;
+          setState(() => _sidebarDragWidth = _dragStartWidth);
+        },
+        onHorizontalDragUpdate: (details) {
+          final startX = _dragStartPointerX;
+          final startW = _dragStartWidth;
+          if (startX == null || startW == null) return;
+          setState(() {
+            _sidebarDragWidth = (startW + details.globalPosition.dx - startX)
+                .clamp(200.0, 400.0);
+          });
+        },
+        onHorizontalDragEnd: (_) {
+          final finalWidth = _sidebarDragWidth;
+          setState(() {
+            _sidebarDragWidth = null;
+            _dragStartPointerX = null;
+            _dragStartWidth = null;
+          });
+          if (finalWidth != null) {
+            unawaited(widget.settings.setSidebarWidth(finalWidth));
+          }
+        },
+        onHorizontalDragCancel: () {
+          setState(() {
+            _sidebarDragWidth = null;
+            _dragStartPointerX = null;
+            _dragStartWidth = null;
+          });
+        },
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            width: 4,
+            color: highlight
+                ? Theme.of(context).colorScheme.outline
+                : Colors.transparent,
+          ),
+        ),
+      ),
     );
   }
 }

@@ -6,14 +6,14 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
 
 import 'app_logger.dart';
-import '../util/platform.dart'
-    show isAndroidPlatform, isMacOS, isWindows;
+import '../util/platform.dart' show isAndroidPlatform, isMacOS, isWindows;
 
 /// 语义化版本比较：a < b → -1；a == b → 0；a > b → 1。
 /// 支持 major.minor.patch[.build]；忽略非数字尾段。
@@ -158,15 +158,37 @@ class UpdateChecker {
   }
 
   /// 下载并校验 sha256（不符拒绝安装并报错）。
+  ///
+  /// 流式下载（[http.Client.send]）：按 content-length 逐块换算 [progress]
+  /// （0–1）；服务端未返回 content-length（chunked 等）时 progress 置 null，
+  /// UI 侧确定性进度条降级为不确定条。
   Future<File> download(String url, String sha256) async {
     await logger?.info('update.download.start', data: {'url': url});
+    progress.value = null;
     final res = await httpClient
-        .get(Uri.parse(url))
+        .send(http.Request('GET', Uri.parse(url)))
         .timeout(const Duration(minutes: 5));
     if (res.statusCode != 200) {
       throw UpdateException('下载失败 (HTTP ${res.statusCode})');
     }
-    final digest = crypto.sha256.convert(res.bodyBytes).toString();
+    final total = res.contentLength;
+    final builder = BytesBuilder(copy: true);
+    var received = 0;
+    try {
+      await for (final chunk in res.stream) {
+        builder.add(chunk);
+        received += chunk.length;
+        progress.value = total != null && total > 0
+            ? (received / total).clamp(0.0, 1.0)
+            : null;
+      }
+    } on Object {
+      progress.value = null; // 中断/失败不残留半截进度
+      rethrow;
+    }
+    if (total != null && total > 0) progress.value = 1.0;
+    final bytes = builder.takeBytes();
+    final digest = crypto.sha256.convert(bytes).toString();
     if (digest.toLowerCase() != sha256.toLowerCase()) {
       throw UpdateException('安装包校验失败（sha256 不符），已拒绝安装');
     }
@@ -176,14 +198,10 @@ class UpdateChecker {
     final file = File(
       '${installDir.path}${Platform.pathSeparator}${_fileName(url)}',
     );
-    await file.writeAsBytes(res.bodyBytes);
+    await file.writeAsBytes(bytes);
     await logger?.info(
       'update.download.complete',
-      data: {
-        'path': file.path,
-        'bytes': res.bodyBytes.length,
-        'sha256': digest,
-      },
+      data: {'path': file.path, 'bytes': bytes.length, 'sha256': digest},
     );
     return file;
   }

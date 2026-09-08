@@ -97,8 +97,7 @@ void main() {
   }
 
   testWidgets('未配置凭据：操作按钮禁用 + 引导文案，状态栏指示隐藏', (tester) async {
-    final (db, library, settings) =
-        (await tester.runAsync(makeControllers))!;
+    final (db, library, settings) = (await tester.runAsync(makeControllers))!;
     final backup = BackupManager(db: db, dbPath: '');
     await pumpApp(tester, library, settings, backup);
 
@@ -116,8 +115,7 @@ void main() {
   });
 
   testWidgets('凭据输入保存 → settings 表持久化 + 重开回填 + Secret 掩码', (tester) async {
-    final (db, library, settings) =
-        (await tester.runAsync(makeControllers))!;
+    final (db, library, settings) = (await tester.runAsync(makeControllers))!;
     final backup = BackupManager(db: db, dbPath: '');
     await pumpApp(tester, library, settings, backup);
     await openBackupSection(tester);
@@ -138,10 +136,14 @@ void main() {
     await submit(2, 'AKID');
     await submit(3, 'SECRET');
 
-    expect(await tester.runAsync(() => db.getSetting('backup.accountId')),
-        'acc123');
-    expect(await tester.runAsync(() => db.getSetting('backup.secretKey')),
-        'SECRET');
+    expect(
+      await tester.runAsync(() => db.getSetting('backup.accountId')),
+      'acc123',
+    );
+    expect(
+      await tester.runAsync(() => db.getSetting('backup.secretKey')),
+      'SECRET',
+    );
     expect(backup.configured, isTrue);
 
     // Secret 字段掩码
@@ -156,19 +158,23 @@ void main() {
     expect(
       tester
           .widget<TextField>(
-            find.descendant(
-              of: find.byType(Dialog),
-              matching: find.byType(TextField),
-            ).at(0),
+            find
+                .descendant(
+                  of: find.byType(Dialog),
+                  matching: find.byType(TextField),
+                )
+                .at(0),
           )
-          .controller?.text,
+          .controller
+          ?.text,
       'acc123',
     );
+    // 释放「已保存」toast 计时器（2500ms 自动退场 + 150ms 淡出）。
+    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('立即备份成功 → 上次备份刷新 + 指示转「已备份」', (tester) async {
-    final (db, library, settings) =
-        (await tester.runAsync(makeControllers))!;
+    final (db, library, settings) = (await tester.runAsync(makeControllers))!;
     final backup = BackupManager(
       db: db,
       dbPath: '',
@@ -200,8 +206,7 @@ void main() {
   });
 
   testWidgets('备份失败 → 错误 + 重试按钮 + 指示「失败 n 次」', (tester) async {
-    final (db, library, settings) =
-        (await tester.runAsync(makeControllers))!;
+    final (db, library, settings) = (await tester.runAsync(makeControllers))!;
     final backup = BackupManager(
       db: db,
       dbPath: '',
@@ -223,16 +228,17 @@ void main() {
   });
 
   testWidgets('下载恢复 → 二次确认（含 .bak 提示）；取消不动本地库', (tester) async {
-    final (db, library, settings) =
-        (await tester.runAsync(makeControllers))!;
+    final (db, library, settings) = (await tester.runAsync(makeControllers))!;
     var getCalled = 0;
     final backup = BackupManager(
       db: db,
       dbPath: '',
-      store: makeStore(onRequest: () async {
-        getCalled++;
-        return http.Response('', 404);
-      }),
+      store: makeStore(
+        onRequest: () async {
+          getCalled++;
+          return http.Response('', 404);
+        },
+      ),
     );
     await pumpApp(tester, library, settings, backup);
     await openBackupSection(tester);
@@ -250,8 +256,7 @@ void main() {
   });
 
   testWidgets('状态栏指示点击 → 打开设置页并定位备份区', (tester) async {
-    final (db, library, settings) =
-        (await tester.runAsync(makeControllers))!;
+    final (db, library, settings) = (await tester.runAsync(makeControllers))!;
     final backup = BackupManager(
       db: db,
       dbPath: '',
@@ -268,8 +273,7 @@ void main() {
   });
 
   testWidgets('备份区含本地备份组：导出备份文件 / 从备份文件恢复入口', (tester) async {
-    final (db, library, settings) =
-        (await tester.runAsync(makeControllers))!;
+    final (db, library, settings) = (await tester.runAsync(makeControllers))!;
     final backup = BackupManager(
       db: db,
       dbPath: '',
@@ -287,8 +291,7 @@ void main() {
   });
 
   testWidgets('数据区含导入组：从橙瓜码字导入入口', (tester) async {
-    final (db, library, settings) =
-        (await tester.runAsync(makeControllers))!;
+    final (db, library, settings) = (await tester.runAsync(makeControllers))!;
     final backup = BackupManager(db: db, dbPath: '');
     await pumpApp(tester, library, settings, backup);
     await openBackupSection(tester);

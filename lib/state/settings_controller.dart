@@ -149,6 +149,19 @@ class SettingsController extends ChangeNotifier {
     await _db.setSetting('library.homeView', view);
   }
 
+  /// 侧边栏宽度（settings 键 `sidebar.width`，默认 260，范围 200-400）。
+  double _sidebarWidth = 260;
+  double get sidebarWidth =>
+      _sidebarWidth < 200 || _sidebarWidth > 400 ? 260 : _sidebarWidth;
+
+  Future<void> setSidebarWidth(double width) async {
+    final clamped = width.clamp(200.0, 400.0);
+    if (_sidebarWidth == clamped) return;
+    _sidebarWidth = clamped;
+    notifyListeners();
+    await _db.setSetting('sidebar.width', clamped.round().toString());
+  }
+
   /// 笔记本内章节展示顺序（settings 键 `docsOrder.<notebookId>`，默认 asc）。
   /// asc = 正序（第一章在上，追加在底部）；desc = 倒序（最新章在上）。
   Map<String, String> _docOrders = const {};
@@ -283,6 +296,8 @@ class SettingsController extends ChangeNotifier {
     _volumes = volumes;
     _volumeAutoNames = volumeNames;
     _volumeView = values['sidebar.volumeView'] == 'flat' ? 'flat' : 'grouped';
+    _sidebarWidth =
+        double.tryParse(values['sidebar.width'] ?? '') ?? 260;
     _homeView = values['library.homeView'] == 'list' ? 'list' : 'grid';
     final docOrders = <String, String>{};
     for (final entry in values.entries) {

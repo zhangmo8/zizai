@@ -57,6 +57,7 @@ class _CredentialSpec {
     required this.label,
     required this.hint,
     required this.controller,
+    required this.focusNode,
     this.description,
     this.obscure = false,
   });
@@ -68,6 +69,9 @@ class _CredentialSpec {
   final String? description;
   final bool obscure;
   final TextEditingController controller;
+
+  /// 失焦提交监听用。
+  final FocusNode focusNode;
 }
 
 class SettingsView extends StatefulWidget {
@@ -120,6 +124,20 @@ class _SettingsViewState extends State<SettingsView> {
 
   /// 「AI 协作」端口输入（与 mcp.port 同步，提交时生效）。
   final TextEditingController _mcpPortController = TextEditingController();
+  final FocusNode _mcpPortFocus = FocusNode();
+
+  /// 输入框当前对应的端口（外部变更 / 提交后更新；null = 未同步）。
+  int? _syncedMcpPort;
+
+  /// 字号/行距拖动中的实时预览值（内存态）：onChanged 只更新这里，
+  /// 不走 settings.update（避免每 tick 全量写 settings 表 + 整树重建）；
+  /// onChangeEnd 才落盘并清空预览。null = 未在拖动，用持久化值。
+  double? _previewFontSize;
+  double? _previewLineHeight;
+
+  /// 已提交的备份凭据快照（key → value）：失焦/回车提交时与上次相同则
+  /// 跳过，避免无变更也写库 + 弹 toast。
+  final Map<String, String> _credentialCommitted = {};
 
   Settings get _s => widget.settings.settings;
 
@@ -135,21 +153,94 @@ class _SettingsViewState extends State<SettingsView> {
     if (widget.backup != null) {
       final db = widget.settings.db;
       for (final spec in _backupCredentialSpecs) {
-        db.getSetting(spec.key).then((v) {
-          if (mounted) spec.controller.text = v ?? '';
+        // 失焦提交：获得焦点不动作，失去焦点提交（含无变更跳过）。
+        spec.focusNode.addListener(() {
+          if (!spec.focusNode.hasFocus) _commitCredential(spec);
         });
+        db.getSetting(spec.key).then((v) {
+          if (!mounted) return;
+          spec.controller.text = v ?? '';
+          _credentialCommitted[spec.key] = (v ?? '').trim();
+        });
+      }
+    }
+    // 「AI 协作」端口：初始回填 + 外部变更跟随（mcp.init 读持久化端口 /
+    // setPort 后通知），字段聚焦（用户正在输入）时不覆盖。
+    if (widget.mcp != null) {
+      _mcpPortController.text = '${widget.mcp!.port}';
+      _syncedMcpPort = widget.mcp!.port;
+      widget.mcp!.addListener(_syncMcpPort);
+      // 失焦提交端口（回车 unfocus 走同一路径）。
+      _mcpPortFocus.addListener(() {
+        if (!_mcpPortFocus.hasFocus) _commitMcpPort();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mcp != widget.mcp) {
+      oldWidget.mcp?.removeListener(_syncMcpPort);
+      widget.mcp?.addListener(_syncMcpPort);
+      if (widget.mcp != null && !_mcpPortFocus.hasFocus) {
+        _syncedMcpPort = widget.mcp!.port;
+        _mcpPortController.text = '${widget.mcp!.port}';
       }
     }
   }
 
   @override
   void dispose() {
+    widget.mcp?.removeListener(_syncMcpPort);
+    _mcpPortFocus.dispose();
     _backupAccountController.dispose();
     _backupBucketController.dispose();
     _backupAccessController.dispose();
     _backupSecretController.dispose();
     _mcpPortController.dispose();
+    for (final spec in _backupCredentialSpecs) {
+      spec.focusNode.dispose();
+    }
     super.dispose();
+  }
+
+  /// 外部端口变更跟随刷新输入框（不动聚焦中的输入）。
+  void _syncMcpPort() {
+    final mcp = widget.mcp;
+    if (mcp == null || !mounted) return;
+    if (_syncedMcpPort == mcp.port || _mcpPortFocus.hasFocus) return;
+    _syncedMcpPort = mcp.port;
+    _mcpPortController.text = '${mcp.port}';
+  }
+
+  /// 端口失焦提交：合法即保存（控制器按需重启服务）+「已保存」toast；
+  /// 非数字回退当前端口并提示。无变更不重复提交。
+  Future<void> _commitMcpPort() async {
+    final mcp = widget.mcp;
+    if (mcp == null || !mounted) return;
+    final port = int.tryParse(_mcpPortController.text.trim());
+    if (port == null) {
+      _mcpPortController.text = '${mcp.port}';
+      _syncedMcpPort = mcp.port;
+      showZzToast(context, '端口需为数字', error: true);
+      return;
+    }
+    if (port == _syncedMcpPort) return;
+    await mcp.setPort(port);
+    _syncedMcpPort = mcp.port;
+    _mcpPortController.text = '${mcp.port}';
+    if (mounted) showZzToast(context, '已保存');
+  }
+
+  /// 备份凭据失焦/回车提交；与上次已提交值相同则跳过。
+  Future<void> _commitCredential(_CredentialSpec spec) async {
+    if (!mounted) return;
+    final value = spec.controller.text.trim();
+    if (_credentialCommitted[spec.key] == value) return;
+    _credentialCommitted[spec.key] = value;
+    await _saveBackupConfig(spec.key, value);
+    if (mounted) showZzToast(context, '已保存');
   }
 
   void _update(Settings next) => widget.settings.update(next);
@@ -164,8 +255,12 @@ class _SettingsViewState extends State<SettingsView> {
       await handler(doc, text);
       if (mounted) showZzToast(context, '文档已导出');
     } catch (error, stackTrace) {
-      await widget.logger?.error('export.current.failed', error, stackTrace,
-          data: {'documentId': doc.id});
+      await widget.logger?.error(
+        'export.current.failed',
+        error,
+        stackTrace,
+        data: {'documentId': doc.id},
+      );
       if (mounted) showZzToast(context, '导出失败：$error', error: true);
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -338,10 +433,16 @@ class _SettingsViewState extends State<SettingsView> {
             _slider(
               12,
               28,
-              _s.fontSize,
+              _previewFontSize ?? _s.fontSize,
               1,
-              (v) => _update(_s.copyWith(fontSize: v)),
-              '${_s.fontSize.round()}',
+              (v) => setState(() => _previewFontSize = v),
+              '${(_previewFontSize ?? _s.fontSize).round()}',
+              // 拖动只走内存预览，松手才全量落盘（settings.update 是唯一
+              // 持久化入口，settings_controller 不新增方法）。
+              onChangeEnd: (v) {
+                _update(_s.copyWith(fontSize: v));
+                setState(() => _previewFontSize = null);
+              },
             ),
           ),
           _row(
@@ -349,10 +450,14 @@ class _SettingsViewState extends State<SettingsView> {
             _slider(
               1.2,
               2.4,
-              _s.lineHeight,
+              _previewLineHeight ?? _s.lineHeight,
               0.1,
-              (v) => _update(_s.copyWith(lineHeight: v)),
-              _s.lineHeight.toStringAsFixed(1),
+              (v) => setState(() => _previewLineHeight = v),
+              (_previewLineHeight ?? _s.lineHeight).toStringAsFixed(1),
+              onChangeEnd: (v) {
+                _update(_s.copyWith(lineHeight: v));
+                setState(() => _previewLineHeight = null);
+              },
             ),
           ),
           _preview(),
@@ -399,7 +504,10 @@ class _SettingsViewState extends State<SettingsView> {
               description: spec.description,
             ),
           _row('上次备份', _lastBackupRow()),
-          Padding(padding: const EdgeInsets.only(top: 8), child: _backupActions()),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: _backupActions(),
+          ),
         ],
       ),
       _SettingsGroup(
@@ -427,7 +535,11 @@ class _SettingsViewState extends State<SettingsView> {
         children: [
           _row('数据库路径', _dbPathRow()),
           if (widget.logger != null)
-            _row('诊断日志', _logPathRow(), description: '记录启动、升级、更新、导出/备份/MCP 等操作的错误与未处理异常'),
+            _row(
+              '诊断日志',
+              _logPathRow(),
+              description: '记录启动、升级、更新、导出/备份/MCP 等操作的错误与未处理异常',
+            ),
         ],
       ),
       _SettingsGroup(
@@ -465,10 +577,7 @@ class _SettingsViewState extends State<SettingsView> {
           children: [
             _row(
               '启用本地服务',
-              ZzSwitch(
-                value: mcp.enabled,
-                onChanged: (v) => mcp.setEnabled(v),
-              ),
+              ZzSwitch(value: mcp.enabled, onChanged: (v) => mcp.setEnabled(v)),
               description: '仅本机（127.0.0.1）可访问，供其他 AI agent 读写你的书（桌面端）',
             ),
             _row('端口', _mcpPortField(mcp)),
@@ -486,27 +595,19 @@ class _SettingsViewState extends State<SettingsView> {
     );
   }
 
+  /// 「AI 协作」端口输入框：初始回填与外部变更跟随在 initState / mcp 监听
+  /// 处理（此前在 build 内按 isEmpty 赋值，外部端口变更不会跟随）。
   Widget _mcpPortField(McpController mcp) {
-    if (_mcpPortController.text.isEmpty) {
-      _mcpPortController.text = '${mcp.port}';
-    }
     return SizedBox(
       width: 96,
       child: ZzTextField(
         controller: _mcpPortController,
+        focusNode: _mcpPortFocus,
         hint: '端口',
         keyboardType: TextInputType.number,
         compact: true,
-        onSubmitted: (v) {
-          final port = int.tryParse(v.trim());
-          if (port != null) {
-            mcp.setPort(port);
-            _mcpPortController.text = '${mcp.port}';
-          } else {
-            _mcpPortController.text = '${mcp.port}';
-            showZzToast(context, '端口需为数字', error: true);
-          }
-        },
+        // 回车提交走失焦路径（_commitMcpPort），单一提交通道。
+        onSubmitted: (_) => _mcpPortFocus.unfocus(),
       ),
     );
   }
@@ -649,8 +750,9 @@ class _SettingsViewState extends State<SettingsView> {
     double value,
     double step,
     ValueChanged<double> onChanged,
-    String label,
-  ) {
+    String label, {
+    ValueChanged<double>? onChangeEnd,
+  }) {
     return Row(
       children: [
         Expanded(
@@ -660,6 +762,7 @@ class _SettingsViewState extends State<SettingsView> {
             max: max,
             divisions: ((max - min) / step).round(),
             onChanged: onChanged,
+            onChangeEnd: onChangeEnd,
           ),
         ),
         SizedBox(
@@ -675,8 +778,11 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   /// 示例文本预览：字号/行距/字体实时作用于编辑器同款样式。
+  /// 拖动中的内存预览值优先（见 [_previewFontSize]）。
   Widget _preview() {
     final s = _s;
+    final fontSize = _previewFontSize ?? s.fontSize;
+    final lineHeight = _previewLineHeight ?? s.lineHeight;
     return Container(
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -688,8 +794,8 @@ class _SettingsViewState extends State<SettingsView> {
       child: Text(
         '预览：字在 天地玄黄 AaBb 123',
         style: TextStyle(
-          fontSize: s.fontSize,
-          height: s.lineHeight,
+          fontSize: fontSize,
+          height: lineHeight,
           fontFamily: s.fontFamily.isEmpty ? null : s.fontFamily,
         ),
       ),
@@ -707,6 +813,12 @@ class _SettingsViewState extends State<SettingsView> {
   late final TextEditingController _backupSecretController =
       TextEditingController();
 
+  // 失焦提交监听用的焦点节点（与控制器一一对应）。
+  final FocusNode _backupAccountFocus = FocusNode();
+  final FocusNode _backupBucketFocus = FocusNode();
+  final FocusNode _backupAccessFocus = FocusNode();
+  final FocusNode _backupSecretFocus = FocusNode();
+
   Future<void> _saveBackupConfig(String key, String value) async {
     await widget.settings.db.setSetting(key, value.trim());
     await widget.backup!.reloadConfig();
@@ -720,18 +832,21 @@ class _SettingsViewState extends State<SettingsView> {
       hint: 'R2 Account ID（10 位十六进制）',
       description: 'Cloudflare R2 账户标识',
       controller: _backupAccountController,
+      focusNode: _backupAccountFocus,
     ),
     _CredentialSpec(
       key: 'backup.bucket',
       label: 'Bucket',
       hint: 'R2 Bucket 名',
       controller: _backupBucketController,
+      focusNode: _backupBucketFocus,
     ),
     _CredentialSpec(
       key: 'backup.accessKey',
       label: 'Access Key',
       hint: 'R2 Access Key ID',
       controller: _backupAccessController,
+      focusNode: _backupAccessFocus,
     ),
     _CredentialSpec(
       key: 'backup.secretKey',
@@ -739,16 +854,19 @@ class _SettingsViewState extends State<SettingsView> {
       hint: 'R2 Secret Access Key',
       obscure: true,
       controller: _backupSecretController,
+      focusNode: _backupSecretFocus,
     ),
   ];
 
-  /// 凭据输入行（Notion 式浅底输入框，见 zz.dart）。
+  /// 凭据输入行（Notion 式浅底输入框，见 zz.dart）。失焦/回车提交（见
+  /// [_commitCredential]），回车 unfocus 走失焦路径，避免两条提交通道。
   Widget _credentialField(_CredentialSpec spec) {
     return ZzTextField(
       controller: spec.controller,
+      focusNode: spec.focusNode,
       hint: spec.hint,
       obscure: spec.obscure,
-      onSubmitted: (v) => _saveBackupConfig(spec.key, v),
+      onSubmitted: (_) => spec.focusNode.unfocus(),
     );
   }
 
@@ -915,10 +1033,7 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   Widget _localRestoreButton() {
-    return ZzButton.secondary(
-      label: '选择文件',
-      onPressed: _runLocalRestore,
-    );
+    return ZzButton.secondary(label: '选择文件', onPressed: _runLocalRestore);
   }
 
   Future<void> _runLocalRestore() async {
@@ -949,8 +1064,12 @@ class _SettingsViewState extends State<SettingsView> {
         );
       }
     } catch (e, stackTrace) {
-      await widget.logger?.error('backup.restore.failed', e, stackTrace,
-          data: {'path': loc.path});
+      await widget.logger?.error(
+        'backup.restore.failed',
+        e,
+        stackTrace,
+        data: {'path': loc.path},
+      );
       if (mounted) showZzToast(context, '恢复失败：$e', error: true);
     }
   }
@@ -1003,8 +1122,12 @@ class _SettingsViewState extends State<SettingsView> {
         );
       }
     } catch (e, stackTrace) {
-      await widget.logger?.error('import.chenggua.failed', e, stackTrace,
-          data: {'path': chosen});
+      await widget.logger?.error(
+        'import.chenggua.failed',
+        e,
+        stackTrace,
+        data: {'path': chosen},
+      );
       if (mounted) showZzToast(context, '导入失败：$e', error: true);
     } finally {
       if (mounted) setState(() => _chengguaImporting = false);
@@ -1013,6 +1136,8 @@ class _SettingsViewState extends State<SettingsView> {
 
   /// 检查更新：平时次级按钮；发现新版转 accent 主按钮（徽标语义）；
   /// 下载中按钮 spinner + 旁侧 4px 细进度条（design.md §5.2/§5.4）。
+  /// progress 为 null（未开始/服务端无 content-length）时进度条自动
+  /// 降级为不确定动画、百分比隐藏（UpdateChecker 流式下载语义）。
   Widget _checkUpdateRow() {
     final checker = widget.updateChecker!;
     return ListenableBuilder(
@@ -1032,7 +1157,8 @@ class _SettingsViewState extends State<SettingsView> {
           _ => '检查更新',
         };
         // 有待处理的新版本时按钮升为主按钮（accent 高亮），平时保持次级。
-        final highlight = status == UpdateStatus.available ||
+        final highlight =
+            status == UpdateStatus.available ||
             status == UpdateStatus.ready ||
             downloading;
         final busy = downloading || _checkingUpdate;
@@ -1205,7 +1331,12 @@ class _SettingsViewState extends State<SettingsView> {
       // .app 内含符号链接与可执行位，Dart 侧 extractFileToDisk 解压会全部
       // 丢失并使签名失效（替换后系统报「已损坏，无法打开」），
       // 必须用系统 ditto 解压（与 CI 打包 ditto -c -k 对称）。
-      final res = await Process.run('ditto', ['-x', '-k', zipPath, target.path]);
+      final res = await Process.run('ditto', [
+        '-x',
+        '-k',
+        zipPath,
+        target.path,
+      ]);
       if (res.exitCode != 0) {
         throw UpdateException('解压更新包失败：${res.stderr}');
       }
@@ -1301,8 +1432,7 @@ class _SettingsViewState extends State<SettingsView> {
     }
     return ZzButton.primary(
       label: '导出全书…',
-      onPressed: () =>
-          showBookExportDialog(context, library: widget.library),
+      onPressed: () => showBookExportDialog(context, library: widget.library),
     );
   }
 }
@@ -1744,11 +1874,7 @@ class _ShortcutsDialog extends StatelessWidget {
           _ShortcutEntry('撤销 / 重做', [mod, 'Z'], secondary: [mod, shift, 'Z']),
           _ShortcutEntry('斜体', [mod, 'I']),
           _ShortcutEntry('下划线', [mod, 'U']),
-          _ShortcutEntry(
-            '加粗',
-            null,
-            note: '工具栏或选中文本后的浮动菜单（$mod+B 已用于切换侧边栏）',
-          ),
+          _ShortcutEntry('加粗', null, note: '工具栏或选中文本后的浮动菜单（$mod+B 已用于切换侧边栏）'),
         ],
       ),
       (
@@ -1766,11 +1892,12 @@ class _ShortcutsDialog extends StatelessWidget {
         '其它',
         [
           _ShortcutEntry('斜杠命令菜单', ['/']),
-          _ShortcutEntry(
-            '行内格式',
-            ['**加粗**', '*斜体*', '`代码`', '~~删除线~~'],
-            note: '输入即渲染',
-          ),
+          _ShortcutEntry('行内格式', [
+            '**加粗**',
+            '*斜体*',
+            '`代码`',
+            '~~删除线~~',
+          ], note: '输入即渲染'),
         ],
       ),
     ];
@@ -1871,10 +1998,7 @@ class _ShortcutRow extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Text(
                   '/',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: appColors.textTertiary,
-                  ),
+                  style: TextStyle(fontSize: 12, color: appColors.textTertiary),
                 ),
               ),
               for (final key in entry.secondary!) _Kbd(text: key),
@@ -1884,10 +2008,7 @@ class _ShortcutRow extends StatelessWidget {
               child: Text(
                 entry.note!,
                 textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: appColors.textTertiary,
-                ),
+                style: TextStyle(fontSize: 12, color: appColors.textTertiary),
               ),
             ),
         ],
