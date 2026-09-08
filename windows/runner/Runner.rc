@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "dev.zizai" "\0"
-            VALUE "FileDescription", "zi_zai" "\0"
+            VALUE "FileDescription", "字在" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "zi_zai" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 dev.zizai. All rights reserved." "\0"
             VALUE "OriginalFilename", "zi_zai.exe" "\0"
-            VALUE "ProductName", "zi_zai" "\0"
+            VALUE "ProductName", "字在" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

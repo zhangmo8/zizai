@@ -27,7 +27,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"zi_zai", origin, size)) {
+  // 窗口标题 = 用户可见应用名「字在」（U+5B57 U+5728；用转义避免源码编码歧义）。
+  if (!window.Create(L"\u5B57\u5728", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

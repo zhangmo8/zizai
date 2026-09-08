@@ -5,7 +5,9 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
+// PRODUCT_NAME 保持 ASCII（.app 文件名/可执行名），用户可见名走 APP_DISPLAY_NAME（菜单栏/Dock/Finder）。
 PRODUCT_NAME = zi_zai
+APP_DISPLAY_NAME = 字在
 
 // The application's bundle identifier
 PRODUCT_BUNDLE_IDENTIFIER = dev.zizai.ziZai
