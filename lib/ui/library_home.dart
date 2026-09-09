@@ -626,8 +626,10 @@ class _HoverCardState extends State<_HoverCard> {
           duration: const Duration(milliseconds: 100),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            // Notion 灰阶（design.md §2/§3）：hover 轻背景 + divider 描边 +
-            // 0 4px 12px rgba(0,0,0,0.1) 阴影；不用 accent 描边。
+            // Notion 灰阶（design.md §2/§3）：hover 只做轻背景过渡 + divider
+            // 描边。不加 hover 阴影：①design.md §3 规定阴影仅浮层可用；
+            // ②boxShadow 在 null ↔ 列表间切换会让 AnimatedContainer 的
+            // decoration 插值单帧跳变，表现为 hover 闪烁。
             color: _pressed
                 ? appColors.rowSelected
                 : _hover
@@ -635,15 +637,6 @@ class _HoverCardState extends State<_HoverCard> {
                 : appColors.surfaceRaised,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: colors.outline),
-            boxShadow: _hover
-                ? const [
-                    BoxShadow(
-                      color: Color(0x1A000000), // rgba(0,0,0,0.1)
-                      blurRadius: 12,
-                      offset: Offset(0, 4),
-                    ),
-                  ]
-                : null,
           ),
           child: widget.child,
         ),
