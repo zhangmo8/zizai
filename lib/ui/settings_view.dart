@@ -435,7 +435,11 @@ class _SettingsViewState extends State<SettingsView> {
               28,
               _previewFontSize ?? _s.fontSize,
               1,
-              (v) => setState(() => _previewFontSize = v),
+              // 拖动实时预览：内存态 + notify（编辑器跟手），不写库。
+              (v) {
+                setState(() => _previewFontSize = v);
+                widget.settings.preview(_s.copyWith(fontSize: v));
+              },
               '${(_previewFontSize ?? _s.fontSize).round()}',
               // 拖动只走内存预览，松手才全量落盘（settings.update 是唯一
               // 持久化入口，settings_controller 不新增方法）。
@@ -452,7 +456,10 @@ class _SettingsViewState extends State<SettingsView> {
               2.4,
               _previewLineHeight ?? _s.lineHeight,
               0.1,
-              (v) => setState(() => _previewLineHeight = v),
+              (v) {
+                setState(() => _previewLineHeight = v);
+                widget.settings.preview(_s.copyWith(lineHeight: v));
+              },
               (_previewLineHeight ?? _s.lineHeight).toStringAsFixed(1),
               onChangeEnd: (v) {
                 _update(_s.copyWith(lineHeight: v));

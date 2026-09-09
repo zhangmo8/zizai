@@ -323,6 +323,15 @@ class SettingsController extends ChangeNotifier {
     await _db.saveSettings(next);
   }
 
+  /// 拖动中的实时预览：只更新内存并通知（编辑器即时跟手），不落盘；
+  /// 最终值由 [update] 持久化。用于字号/行距滑杆的 onChanged。
+  void preview(Settings next) {
+    if (identical(next, _settings)) return;
+    _settings = next;
+    _db.countPunctuation = next.countPunctuation;
+    notifyListeners();
+  }
+
   /// 笔记本目标独立保存；未配置的笔记本继承旧版全局目标值。
   Future<void> updateNotebookGoal(
     String notebookId, {

@@ -127,7 +127,7 @@ void main() {
     expect(settings.settings.theme, 'dark');
   });
 
-  testWidgets('字号 Slider：拖动仅内存预览，松手（onChangeEnd）才落盘', (tester) async {
+  testWidgets('字号 Slider：拖动实时预览（不落盘），松手（onChangeEnd）才落盘', (tester) async {
     final (library, settings) = (await tester.runAsync(() => makeApp()))!;
     await pumpApp(tester, library, settings);
     await openSettings(tester);
@@ -138,8 +138,8 @@ void main() {
     final material = tester.widget<Slider>(slider);
     material.onChanged?.call(before + 2);
     await tester.pump();
-    // onChanged 只走内存预览：控制器值未变（不写库），预览文本已应用。
-    expect(settings.settings.fontSize, before);
+    // onChanged 走 preview()：内存值即时生效（编辑器跟手），但不写库。
+    expect(settings.settings.fontSize, before + 2);
     final preview = tester.widget<Text>(find.textContaining('预览：'));
     expect(preview.style?.fontSize, before + 2);
 

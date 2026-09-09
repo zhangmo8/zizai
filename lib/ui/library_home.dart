@@ -652,15 +652,17 @@ class _HoverCardState extends State<_HoverCard> {
             border: Border.all(
               color: _focused ? colors.primary : colors.outline,
             ),
-            boxShadow: _hover
-                ? const [
-                    BoxShadow(
-                      color: Color(0x1A000000), // rgba(0,0,0,0.1)
-                      blurRadius: 12,
-                      offset: Offset(0, 4),
-                    ),
-                  ]
-                : null,
+            // 阴影常驻列表、只动画透明度/位移：null ↔ 列表切换会让
+            // AnimatedContainer 的 decoration lerp 单帧跳变（hover 闪烁）。
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0x1A000000).withValues(
+                  alpha: _hover ? 0.1 : 0.0,
+                ),
+                blurRadius: 12,
+                offset: Offset(0, _hover ? 4 : 0),
+              ),
+            ],
           ),
           child: widget.child,
         ),
