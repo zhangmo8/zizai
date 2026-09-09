@@ -64,7 +64,9 @@ class _SnapshotPanelState extends State<_SnapshotPanel> {
     if (!mounted) return;
     setState(() {
       _snapshots = snapshots;
-      _selected = snapshots.isEmpty ? 0 : select.clamp(0, snapshots.length - 1);
+      _selected = snapshots.isEmpty
+          ? 0
+          : select.clamp(0, snapshots.length - 1);
     });
   }
 
@@ -273,7 +275,7 @@ class _SnapshotPanelState extends State<_SnapshotPanel> {
   }
 }
 
-class _SnapshotTile extends StatelessWidget {
+class _SnapshotTile extends StatefulWidget {
   const _SnapshotTile({
     required this.snapshot,
     required this.time,
@@ -287,40 +289,50 @@ class _SnapshotTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_SnapshotTile> createState() => _SnapshotTileState();
+}
+
+class _SnapshotTileState extends State<_SnapshotTile> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
-    return ZzPressable(
-      onTap: onTap,
-      builder: (context, hover, pressed) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        margin: const EdgeInsets.only(bottom: 2),
-        decoration: BoxDecoration(
-          color: pressed
-              // 已选中行本身即 rowSelected，按压再加深一档（bg-active 级）。
-              ? Color.alphaBlend(Colors.black12, appColors.rowSelected)
-              : selected
-              ? appColors.rowSelected
-              : hover
-              ? appColors.surfaceHover
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              time,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 13, color: colors.onSurface),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              '${snapshot.words} 字',
-              style: TextStyle(fontSize: 12, color: appColors.textTertiary),
-            ),
-          ],
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          margin: const EdgeInsets.only(bottom: 2),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? appColors.rowSelected
+                : _hover
+                ? appColors.surfaceHover
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.time,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: colors.onSurface),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${widget.snapshot.words} 字',
+                style: TextStyle(fontSize: 12, color: appColors.textTertiary),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -242,9 +242,6 @@ class _EditorViewState extends State<EditorView> {
   List<SlashCommand> _slashMatches = kSlashCommands;
   int _slashIndex = 0;
   Offset _slashPosition = Offset.zero;
-
-  /// 菜单位置是否已就绪（首帧未就绪时透明占位，防 (0,0) 闪跳）。
-  bool _slashPositionReady = false;
   bool _slashKeyHandlerAdded = false;
 
   /// 编辑器当前已装载的文档 id（切换检测不能比较 widget.library ——
@@ -267,14 +264,6 @@ class _EditorViewState extends State<EditorView> {
   String _findQuery = '';
   List<FindMatch> _findMatches = const [];
   int _findIndex = -1;
-
-  /// 编辑触发的匹配重算防抖（150ms）：查找条输入路径不经此，保持即时。
-  final Debouncer _findRecomputeDebounce = Debouncer(
-    const Duration(milliseconds: 150),
-  );
-
-  /// 当前选区是否来自查找命中（Esc 收起工具栏时不得折叠，见 _onDismissToolbar）。
-  bool _selectionFromFind = false;
 
   @override
   void initState() {
@@ -429,12 +418,7 @@ class _EditorViewState extends State<EditorView> {
   }
 
   /// Esc（Shell 全局）→ 收起 Quill 的选区菜单并折叠选区。
-  ///
-  /// 例外：查找激活产生的选区（当前命中词）不折叠——否则 Esc 关查找条时
-  /// 会先折叠掉视觉锚点，再关条，命中位置丢失。折叠语义在查找条关闭后
-  /// 恢复（见 _closeFind）。
   void _onDismissToolbar() {
-    if (_findOpen && _selectionFromFind) return;
     final selection = _quill.selection;
     if (selection.isValid && !selection.isCollapsed) {
       _quill.updateSelection(
@@ -619,15 +603,8 @@ class _EditorViewState extends State<EditorView> {
     _saveDebounce.schedule(_saveNow);
     _journalDebounce.schedule(_writeJournal);
     _outlineDebounce.schedule(_refreshOutline);
-    // 编辑触发的匹配重算 150ms 防抖（长文每键全文重算可感知）；
-    // 查找条输入路径走 _onFindQueryChanged，保持即时。
-    if (_findOpen) _findRecomputeDebounce.schedule(_recomputeMatchesForEdit);
-    _handleSlashTrigger(change);
-  }
-
-  /// 编辑触发的匹配重算（防抖回调）：只刷新计数，不打断输入。
-  void _recomputeMatchesForEdit() {
     if (_findOpen) _recomputeMatches(select: false);
+    _handleSlashTrigger(change);
   }
 
   void _onFocusChanged() {
@@ -1136,22 +1113,7 @@ class _EditorViewState extends State<EditorView> {
   /// 控制器任何通知（选区/文档）时校验菜单有效性并刷新过滤。
   void _onQuillChanged() {
     if (_slashOverlay != null) _refreshSlash();
-    // 用户自行改动选区（点击/拖选/键入移动）后不再受「来自查找」保护。
-    if (_selectionFromFind && !_selectionIsFindMatch()) {
-      _selectionFromFind = false;
-    }
     _typewriterScroll();
-  }
-
-  /// 当前选区是否仍是某条查找命中的精确范围（或替换后落在命中尾部的光标）。
-  bool _selectionIsFindMatch() {
-    if (_findMatches.isEmpty) return false;
-    final sel = _quill.selection;
-    if (!sel.isValid) return false;
-    for (final match in _findMatches) {
-      if (sel.start == match.offset && sel.end == match.end) return true;
-    }
-    return false;
   }
 
   /// 打字机滚动（跟随「焦点暗淡」联动，无独立开关）：光标所在行平滑
@@ -1248,24 +1210,15 @@ class _EditorViewState extends State<EditorView> {
       math.min(caret, plain.length),
     );
     if (query.contains('\n') || query.length > 16) return _closeSlash();
-    // 无匹配不再直接关菜单（闪烁）：保留菜单显示「无结果」空态，删字有
-    // 匹配后自然恢复（ui-editor.md §斜杠菜单）。
     final matches = filterSlashCommands(query);
+    if (matches.isEmpty) return _closeSlash();
     _slashMatches = matches;
-    if (matches.isEmpty) {
-      _slashIndex = -1; // 空态无选中项
-    } else if (_slashIndex < 0 || _slashIndex >= matches.length) {
-      _slashIndex = 0;
-    }
+    if (_slashIndex >= matches.length) _slashIndex = 0;
     _slashOverlay?.markNeedsBuild();
     _positionSlash();
   }
 
   void _openSlashOverlay() {
-    // 首帧防闪跳：挂载前同步预估位置。触发时「/」刚插入，锚点（/ 之前）
-    // 的文本未变，当前渲染树的 caret rect 即准确；渲染树未就绪（极端时机）
-    // 时返回 false，菜单首帧以透明占位、post-frame 定位后再显示。
-    _slashPositionReady = _updateSlashPosition();
     _slashOverlay = OverlayEntry(
       builder: (context) => Stack(
         children: [
@@ -1279,21 +1232,15 @@ class _EditorViewState extends State<EditorView> {
           Positioned(
             left: _slashPosition.dx,
             top: _slashPosition.dy,
-            // 位置未就绪时透明占位，避免首帧画在 (0,0) 或旧位置闪跳。
-            child: Opacity(
-              opacity: _slashPositionReady ? 1 : 0,
-              child: _OverlayEntrance(
-                child: SlashMenuPanel(
-                  commands: _slashMatches,
-                  selectedIndex: _slashIndex,
-                  onSelect: _applySlash,
-                  onHover: (i) {
-                    if (_slashIndex == i) return;
-                    _slashIndex = i;
-                    _slashOverlay?.markNeedsBuild();
-                  },
-                ),
-              ),
+            child: SlashMenuPanel(
+              commands: _slashMatches,
+              selectedIndex: _slashIndex,
+              onSelect: _applySlash,
+              onHover: (i) {
+                if (_slashIndex == i) return;
+                _slashIndex = i;
+                _slashOverlay?.markNeedsBuild();
+              },
             ),
           ),
         ],
@@ -1306,27 +1253,22 @@ class _EditorViewState extends State<EditorView> {
   }
 
   /// 菜单锚定光标下缘；触底翻转到上缘（Notion 行为）。
-  ///
-  /// 同步计算并落到 [_slashPosition]；渲染树未完成布局（getLocalRectForCaret
-  /// 抛错）时返回 false，交由 [_positionSlash] 的 post-frame 重算。
-  bool _updateSlashPosition() {
-    if (!mounted) return false;
-    final editorState = _editorKey.currentState;
-    if (editorState == null) return false;
-    final render = editorState.renderEditor;
-    if (!render.attached) return false;
-    try {
+  void _positionSlash() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _slashOverlay == null) return;
+      final editorState = _editorKey.currentState;
+      if (editorState == null) return;
+      final render = editorState.renderEditor;
+      if (!render.attached) return;
       final caret = render.getLocalRectForCaret(
         TextPosition(offset: _slashAnchor),
       );
       final bottomLeft = render.localToGlobal(caret.bottomLeft);
       final topLeft = render.localToGlobal(caret.topLeft);
       final screen = MediaQuery.sizeOf(context);
-      // 无匹配时保留「无结果」空态行，占一行高度参与翻转判定。
-      final rows = _slashMatches.isEmpty ? 1 : _slashMatches.length;
       final menuHeight = math.min(
         SlashMenuPanel.maxHeight,
-        rows * SlashMenuPanel.itemHeight + 34,
+        _slashMatches.length * SlashMenuPanel.itemHeight + 34,
       );
       var pos = Offset(bottomLeft.dx, bottomLeft.dy + 6);
       if (pos.dy + menuHeight > screen.height - 12) {
@@ -1339,23 +1281,8 @@ class _EditorViewState extends State<EditorView> {
         ),
         math.max(8.0, pos.dy),
       );
-      if ((pos - _slashPosition).distance > 0.5 || !_slashPositionReady) {
+      if ((pos - _slashPosition).distance > 0.5) {
         _slashPosition = pos;
-        _slashOverlay?.markNeedsBuild();
-      }
-      return true;
-    } catch (_) {
-      return false; // 渲染树尚未完成布局，稍后 post-frame 再算。
-    }
-  }
-
-  /// 菜单开启后每帧校正位置（过滤/滚动触达时同样调用）。
-  void _positionSlash() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _slashOverlay == null) return;
-      if (!_updateSlashPosition()) return;
-      if (!_slashPositionReady) {
-        _slashPositionReady = true;
         _slashOverlay?.markNeedsBuild();
       }
     });
@@ -1365,33 +1292,21 @@ class _EditorViewState extends State<EditorView> {
   bool _onSlashKey(KeyEvent event) {
     if (_slashOverlay == null || event is KeyUpEvent) return false;
     final key = event.logicalKey;
-    final hasSelection =
-        _slashMatches.isNotEmpty && _slashIndex >= 0;
     if (key == LogicalKeyboardKey.arrowDown) {
-      // 空态（无结果）时吃掉按键但不移动，避免选区掉进 -1。
-      if (hasSelection) {
-        _slashIndex = (_slashIndex + 1) % _slashMatches.length;
-        _slashOverlay!.markNeedsBuild();
-      }
+      _slashIndex = (_slashIndex + 1) % _slashMatches.length;
+      _slashOverlay!.markNeedsBuild();
       return true;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
-      if (hasSelection) {
-        _slashIndex =
-            (_slashIndex - 1 + _slashMatches.length) % _slashMatches.length;
-        _slashOverlay!.markNeedsBuild();
-      }
+      _slashIndex =
+          (_slashIndex - 1 + _slashMatches.length) % _slashMatches.length;
+      _slashOverlay!.markNeedsBuild();
       return true;
     }
     if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
-      // 空态（无结果）时放行 Enter 换行，菜单随查询失效自动关闭。
-      if (!hasSelection) return false;
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.tab) {
       _applySlash(_slashMatches[_slashIndex]);
-      return true;
-    }
-    if (key == LogicalKeyboardKey.tab) {
-      if (hasSelection) _applySlash(_slashMatches[_slashIndex]);
       return true;
     }
     if (key == LogicalKeyboardKey.escape) {
@@ -1468,7 +1383,6 @@ class _EditorViewState extends State<EditorView> {
     final entry = _slashOverlay;
     _slashOverlay = null;
     _slashAnchor = -1;
-    _slashPositionReady = false;
     if (entry != null) {
       entry
         ..remove()
@@ -1542,7 +1456,7 @@ class _EditorViewState extends State<EditorView> {
     );
     _scroll.animateTo(
       target,
-      duration: const Duration(milliseconds: 150),
+      duration: const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
     );
   }
@@ -1614,13 +1528,10 @@ class _EditorViewState extends State<EditorView> {
 
   void _closeFind({bool refocusEditor = true}) {
     if (!_findOpen) return;
-    _findRecomputeDebounce.cancel();
     setState(() {
       _findOpen = false;
       _findMatches = const [];
       _findIndex = -1;
-      // 关闭查找条后选区不再受「来自查找」保护（正常折叠语义恢复）。
-      _selectionFromFind = false;
     });
     if (refocusEditor) _focusNode.requestFocus();
   }
@@ -1651,7 +1562,6 @@ class _EditorViewState extends State<EditorView> {
     if (index < 0 || index >= _findMatches.length) return;
     final match = _findMatches[index];
     setState(() => _findIndex = index);
-    _selectionFromFind = true; // Esc 收起时保住该视觉锚点（_onDismissToolbar）
     _quill.updateSelection(
       TextSelection(baseOffset: match.offset, extentOffset: match.end),
       q.ChangeSource.local,
@@ -1809,9 +1719,6 @@ class _EditorViewState extends State<EditorView> {
         // Ctrl/Cmd+F 查找/替换（当前文档）。
         SingleActivator(LogicalKeyboardKey.keyF, meta: meta, control: !meta):
             _FindIntent(),
-        // Ctrl/Cmd+K 链接（编辑器内）。
-        SingleActivator(LogicalKeyboardKey.keyK, meta: meta, control: !meta):
-            _LinkIntent(),
       },
       child: Actions(
         actions: {
@@ -1827,12 +1734,6 @@ class _EditorViewState extends State<EditorView> {
               return true;
             },
           ),
-          _LinkIntent: CallbackAction(
-            onInvoke: (_) {
-              _promptLink();
-              return true;
-            },
-          ),
         },
         child: Column(
           children: [
@@ -1842,74 +1743,65 @@ class _EditorViewState extends State<EditorView> {
                 onCancel: widget.library.cancelDelete,
                 onConfirm: widget.library.confirmDelete,
               ),
-            // 沉浸模式 chrome 显隐过渡：150ms fade + 轻位移 + 高度渐变，
-            // 不再卸挂/挂载硬切（design.md §5.4 动效规范）。
-            _ChromeTransition(
-              visible: !focusMode,
-              dy: -4,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _EditorHeader(
-                    title: doc?.title ?? '',
-                    notebookName: notebookName,
-                    onRename: doc == null
-                        ? null
-                        : (name) async {
-                            try {
-                              await widget.library.renameDocument(doc.id, name);
-                              await widget.logger?.info(
-                                'document.renamed',
-                                data: {'documentId': doc.id},
-                              );
-                            } catch (error, stackTrace) {
-                              await widget.logger?.error(
-                                'document.rename.failed',
-                                error,
-                                stackTrace,
-                                data: {'documentId': doc.id},
-                              );
-                              rethrow;
-                            }
-                          },
-                    validateTitle: doc == null
-                        ? null
-                        : (name) {
-                            if (name.contains('/') || name.contains('\\')) {
-                              return '标题不能包含 / 或 \\';
-                            }
-                            final duplicate = widget.library
-                                .documentsOf(doc.notebookId)
-                                .any(
-                                  (candidate) =>
-                                      candidate.id != doc.id &&
-                                      candidate.title == name,
-                                );
-                            return duplicate ? '同名章节已存在' : null;
-                          },
-                    onToggleFocusMode: widget.onToggleFocusMode,
-                    onOpenFind: doc == null ? null : _openFind,
-                    onShowHistory: doc == null || widget.snapshots == null
-                        ? null
-                        : _showHistory,
-                    outlineOpen: widget.settings.outlineOpen,
-                    onToggleOutline: doc == null ? null : _toggleOutline,
-                    notesOpen: widget.settings.notesOpen,
-                    onToggleNotes: doc == null ? null : _toggleNotes,
-                    focusDim: s.focusDim,
-                    onToggleFocusDim: _toggleFocusDim,
-                    sidebarVisible: widget.sidebarVisible,
-                    onToggleSidebar: widget.onToggleSidebar,
-                  ),
-                  // 常驻格式工具栏：字体样式始终可见，不随选区隐藏。
-                  _FormatToolbar(
-                    quill: _quill,
-                    onLink: _promptLink,
-                    onClear: _clearFormat,
-                  ),
-                ],
+            if (!focusMode) ...[
+              _EditorHeader(
+                title: doc?.title ?? '',
+                notebookName: notebookName,
+                onRename: doc == null
+                    ? null
+                    : (name) async {
+                        try {
+                          await widget.library.renameDocument(doc.id, name);
+                          await widget.logger?.info(
+                            'document.renamed',
+                            data: {'documentId': doc.id},
+                          );
+                        } catch (error, stackTrace) {
+                          await widget.logger?.error(
+                            'document.rename.failed',
+                            error,
+                            stackTrace,
+                            data: {'documentId': doc.id},
+                          );
+                          rethrow;
+                        }
+                      },
+                validateTitle: doc == null
+                    ? null
+                    : (name) {
+                        if (name.contains('/') || name.contains('\\')) {
+                          return '标题不能包含 / 或 \\';
+                        }
+                        final duplicate = widget.library
+                            .documentsOf(doc.notebookId)
+                            .any(
+                              (candidate) =>
+                                  candidate.id != doc.id &&
+                                  candidate.title == name,
+                            );
+                        return duplicate ? '同名章节已存在' : null;
+                      },
+                onToggleFocusMode: widget.onToggleFocusMode,
+                onOpenFind: doc == null ? null : _openFind,
+                onShowHistory: doc == null || widget.snapshots == null
+                    ? null
+                    : _showHistory,
+                outlineOpen: widget.settings.outlineOpen,
+                onToggleOutline: doc == null ? null : _toggleOutline,
+                notesOpen: widget.settings.notesOpen,
+                onToggleNotes: doc == null ? null : _toggleNotes,
+                focusDim: s.focusDim,
+                onToggleFocusDim: _toggleFocusDim,
+                sidebarVisible: widget.sidebarVisible,
+                onToggleSidebar: widget.onToggleSidebar,
               ),
-            ),
+              // 常驻格式工具栏：字体样式始终可见，不随选区隐藏。
+              _FormatToolbar(
+                quill: _quill,
+                onLink: _promptLink,
+                onClear: _clearFormat,
+              ),
+            ],
             if (_pendingRecover != null)
               _RecoveryBar(
                 entry: _pendingRecover!,
@@ -1931,18 +1823,14 @@ class _EditorViewState extends State<EditorView> {
                 ),
               ),
             ),
-            // 状态栏：沉浸模式退出/进入同套 150ms 过渡（从下方 4px 浮入）。
-            _ChromeTransition(
-              visible: !focusMode,
-              dy: 4,
-              child: StatusBar(
+            if (!focusMode)
+              StatusBar(
                 library: widget.library,
                 settings: widget.settings,
                 onRetrySave: _saveNow,
                 backup: widget.backup,
                 onOpenSettings: widget.onOpenSettings,
               ),
-            ),
           ],
         ),
       ),
@@ -1961,73 +1849,57 @@ class _EditorViewState extends State<EditorView> {
             ? TargetPlatform.windows
             : Theme.of(context).platform,
       ),
-      // 沉浸模式进出：编辑区内边距 8↔88/160 硬切会让正文瞬跳，
-      // 用 TweenAnimationBuilder 驱动 padding 值 150ms ease-out 过渡。
-      child: TweenAnimationBuilder<EdgeInsets>(
-        tween: Tween(
-          end: EdgeInsets.fromLTRB(
+      child: q.QuillEditor(
+        controller: _quill,
+        focusNode: _focusNode,
+        scrollController: _scroll,
+        config: q.QuillEditorConfig(
+          editorKey: _editorKey,
+          placeholder: hasDoc ? '输入 / 唤起命令，或直接开始写…' : null,
+          autoFocus: false,
+          expands: true,
+          scrollable: true,
+          padding: EdgeInsets.fromLTRB(
             24,
             focusMode ? 88 : 8,
             24,
             focusMode ? 88 : 160,
           ),
-        ),
-        duration: const Duration(milliseconds: 150),
-        curve: Curves.easeOut,
-        builder: (context, padding, _) => q.QuillEditor(
-          controller: _quill,
-          focusNode: _focusNode,
-          scrollController: _scroll,
-          config: q.QuillEditorConfig(
-            editorKey: _editorKey,
-            placeholder: hasDoc ? '输入 / 唤起命令，或直接开始写…' : null,
-            autoFocus: false,
-            expands: true,
-            scrollable: true,
-            padding: padding,
-            customStyles: _buildStyles(s),
-            textSelectionThemeData: TextSelectionThemeData(
-              cursorColor: colors.primary,
-              selectionColor: colors.primary.withValues(alpha: 0.22),
-              selectionHandleColor: colors.primary,
-            ),
-            paintCursorAboveText: false,
-            characterShortcutEvents: q.standardCharactersShortcutEvents,
-            spaceShortcutEvents: _spaceShortcuts,
-            // 拦截 flutter_quill 内置的 Cmd/Ctrl+F（其 OpenSearchIntent 会弹
-            // 未接本地化的空白搜索对话框 = 白蒙层），改走应用自己的查找/替换条。
-            // 内置 Cmd/Ctrl+K（QuillEditorApplyLinkIntent）同理必须接管：其
-            // 弹窗 build 时调 context.loc，而本仓未注册 flutter_quill 本地化
-            // delegate，按下必抛异常。customShortcuts 在 quill 合并快捷键时
-            // 优先于默认值，因此内置搜索框/链接弹窗都不会触发；_FindIntent/
-            // _LinkIntent 交由外层 Actions 处理（与编辑器外层 Shortcuts 一致）。
-            customShortcuts: {
-              SingleActivator(
-                LogicalKeyboardKey.keyF,
-                meta: isMacOS,
-                control: !isMacOS,
-              ): _FindIntent(),
-              SingleActivator(
-                LogicalKeyboardKey.keyK,
-                meta: isMacOS,
-                control: !isMacOS,
-              ): _LinkIntent(),
-            },
-            // 桌面点击菜单/侧栏不丢编辑焦点（Notion 行为）；移动端收起键盘。
-            onTapOutside: (event, focusNode) {
-              if (!isDesktopPlatform) focusNode.unfocus();
-            },
-            // Quill 负责选区锚点和安全区域翻转：桌面贴近鼠标完成选取的
-            // 位置，移动端贴近实际选段，避免工具栏固定在页面顶部。
-            enableSelectionToolbar: !focusMode,
-            contextMenuBuilder: focusMode
-                ? null
-                : (context, rawEditorState) => _SelectionToolbarMenu(
-                    anchors: rawEditorState.contextMenuAnchors,
-                    buttonItems: rawEditorState.contextMenuButtonItems,
-                    child: _FloatingToolbar(quill: _quill, onLink: _promptLink),
-                  ),
+          customStyles: _buildStyles(s),
+          textSelectionThemeData: TextSelectionThemeData(
+            cursorColor: colors.primary,
+            selectionColor: colors.primary.withValues(alpha: 0.22),
+            selectionHandleColor: colors.primary,
           ),
+          paintCursorAboveText: false,
+          characterShortcutEvents: q.standardCharactersShortcutEvents,
+          spaceShortcutEvents: _spaceShortcuts,
+          // 拦截 flutter_quill 内置的 Cmd/Ctrl+F（其 OpenSearchIntent 会弹
+          // 未接本地化的空白搜索对话框 = 白蒙层），改走应用自己的查找/替换条。
+          // customShortcuts 在 quill 合并快捷键时优先于默认值，因此其内置
+          // 搜索框不会触发；_FindIntent 交由外层 Actions 处理（与编辑器外层
+          // Shortcuts 一致）。
+          customShortcuts: {
+            SingleActivator(
+              LogicalKeyboardKey.keyF,
+              meta: isMacOS,
+              control: !isMacOS,
+            ): _FindIntent(),
+          },
+          // 桌面点击菜单/侧栏不丢编辑焦点（Notion 行为）；移动端收起键盘。
+          onTapOutside: (event, focusNode) {
+            if (!isDesktopPlatform) focusNode.unfocus();
+          },
+          // Quill 负责选区锚点和安全区域翻转：桌面贴近鼠标完成选取的
+          // 位置，移动端贴近实际选段，避免工具栏固定在页面顶部。
+          enableSelectionToolbar: !focusMode,
+          contextMenuBuilder: focusMode
+              ? null
+              : (context, rawEditorState) => _SelectionToolbarMenu(
+                  anchors: rawEditorState.contextMenuAnchors,
+                  buttonItems: rawEditorState.contextMenuButtonItems,
+                  child: _FloatingToolbar(quill: _quill, onLink: _promptLink),
+                ),
         ),
       ),
     );
@@ -2078,27 +1950,24 @@ class _EditorViewState extends State<EditorView> {
               ),
             ),
           ),
-        // 查找/替换条：编辑区右上角浮层（100ms fade + 轻位移入场，退场瞬时）。
+        // 查找/替换条：编辑区右上角浮层。
         if (_findOpen && hasDoc && !focusMode)
           Positioned(
             top: 10,
             right: 14,
             child: EscapeFocus(
               onEscape: _closeFind,
-              child: _OverlayEntrance(
-                dy: -4,
-                child: FindBar(
-                  key: _findBarKey,
-                  initialQuery: _findQuery,
-                  matchCount: _findMatches.length,
-                  currentIndex: _findIndex,
-                  onQueryChanged: _onFindQueryChanged,
-                  onNext: _findNext,
-                  onPrev: _findPrev,
-                  onReplace: _replaceCurrent,
-                  onReplaceAll: _replaceAll,
-                  onClose: _closeFind,
-                ),
+              child: FindBar(
+                key: _findBarKey,
+                initialQuery: _findQuery,
+                matchCount: _findMatches.length,
+                currentIndex: _findIndex,
+                onQueryChanged: _onFindQueryChanged,
+                onNext: _findNext,
+                onPrev: _findPrev,
+                onReplace: _replaceCurrent,
+                onReplaceAll: _replaceAll,
+                onClose: _closeFind,
               ),
             ),
           ),
@@ -2109,13 +1978,10 @@ class _EditorViewState extends State<EditorView> {
             top: 16,
             left: 0,
             right: 0,
-            child: _OverlayEntrance(
-              dy: -6,
-              child: _FocusToolbar(
-                quill: _quill,
-                onLink: _promptLink,
-                onExit: widget.onToggleFocusMode,
-              ),
+            child: _FocusToolbar(
+              quill: _quill,
+              onLink: _promptLink,
+              onExit: widget.onToggleFocusMode,
             ),
           ),
         // 收起态右缘 8px 热区：hover 唤出大纲浮层（不拦截编辑区滚动）。
@@ -2137,19 +2003,15 @@ class _EditorViewState extends State<EditorView> {
             bottom: 8,
             child: MouseRegion(
               onExit: (_) => setState(() => _outlineHoverVisible = false),
-              // 悬浮层 100ms fade + 轻位移入场（退场瞬时移除）。
-              child: _OverlayEntrance(
-                dy: 6,
-                child: GlassSurface(
-                  radius: 8,
-                  shadow: true,
-                  color: appColors.surfaceRaised,
-                  border: Border.all(color: colors.outline),
-                  child: OutlinePanel(
-                    entries: _outlineEntries,
-                    activeIndex: _outlineActive,
-                    onJump: _jumpToOutline,
-                  ),
+              child: GlassSurface(
+                radius: 8,
+                shadow: true,
+                color: appColors.surfaceRaised,
+                border: Border.all(color: colors.outline),
+                child: OutlinePanel(
+                  entries: _outlineEntries,
+                  activeIndex: _outlineActive,
+                  onJump: _jumpToOutline,
                 ),
               ),
             ),
@@ -2280,89 +2142,6 @@ class _SaveIntent extends Intent {
 /// 查找意图（Ctrl/Cmd+F）。
 class _FindIntent extends Intent {
   const _FindIntent();
-}
-
-/// 链接意图（Ctrl/Cmd+K）：接管 flutter_quill 内置的
-/// QuillEditorApplyLinkIntent（其弹窗依赖未注册的本地化 delegate，必抛）。
-class _LinkIntent extends Intent {
-  const _LinkIntent();
-}
-
-/// chrome 显隐过渡（沉浸模式进出）：150ms fade + 轻位移 + 高度渐变，
-/// 替代卸挂/挂载硬切（design.md §5.4：100-150ms ease-out，无弹跳）。
-class _ChromeTransition extends StatelessWidget {
-  const _ChromeTransition({
-    required this.visible,
-    required this.child,
-    this.dy = 0,
-  });
-
-  final bool visible;
-  final Widget child;
-
-  /// 位移方向（px）：顶栏为负（向上收起），状态栏为正（向下收起）。
-  final double dy;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 150),
-      curve: Curves.easeOut,
-      alignment: dy < 0 ? Alignment.bottomCenter : Alignment.topCenter,
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 150),
-        switchInCurve: Curves.easeOut,
-        switchOutCurve: Curves.easeOut,
-        // 子树常驻同一树位（仅换 key），避免深层 state 因换树位丢失。
-        layoutBuilder: (currentChild, previousChildren) => Stack(
-          alignment: Alignment.topCenter,
-          children: [...previousChildren, ?currentChild],
-        ),
-        transitionBuilder: (child, animation) => AnimatedBuilder(
-          animation: animation,
-          builder: (context, _) => Opacity(
-            opacity: animation.value,
-            child: Transform.translate(
-              offset: Offset(0, dy * (1 - animation.value)),
-              child: child,
-            ),
-          ),
-        ),
-        child: KeyedSubtree(
-          key: ValueKey(visible),
-          child: visible ? child : const SizedBox(width: double.infinity),
-        ),
-      ),
-    );
-  }
-}
-
-/// 浮层入场过渡：100ms fade + 轻位移；退场由父级瞬时移除（无退场动画）。
-/// 用于斜杠菜单、查找条、大纲悬浮层、沉浸悬浮工具栏（安静克制，§5.4）。
-class _OverlayEntrance extends StatelessWidget {
-  const _OverlayEntrance({required this.child, this.dy = 4});
-
-  final Widget child;
-
-  /// 入场位移（px），正值从下往上浮入。
-  final double dy;
-
-  @override
-  Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 100),
-      curve: Curves.easeOut,
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child: Transform.translate(
-          offset: Offset(0, dy * (1 - t)),
-          child: child,
-        ),
-      ),
-      child: child,
-    );
-  }
 }
 
 /// 未选择文档的引导空态（编辑器区中央）。
@@ -2595,10 +2374,6 @@ class _EditableHeaderTitleState extends State<_EditableHeaderTitle> {
   bool _editing = false;
   bool _saving = false;
 
-  /// 本次编辑会话已提示过的校验错误：done 提交与失焦各触发一次 [_finish]，
-  /// 同一错误只弹一次 toast（避免连弹两条重复提示）。
-  String? _lastValidationToast;
-
   @override
   void initState() {
     super.initState();
@@ -2627,7 +2402,6 @@ class _EditableHeaderTitleState extends State<_EditableHeaderTitle> {
   }
 
   void _begin() {
-    _lastValidationToast = null;
     _controller
       ..text = widget.title
       ..selection = TextSelection(
@@ -2656,10 +2430,7 @@ class _EditableHeaderTitleState extends State<_EditableHeaderTitle> {
     }
     final validationError = widget.validate(name);
     if (validationError != null) {
-      if (_lastValidationToast != validationError) {
-        _lastValidationToast = validationError;
-        showZzToast(context, validationError, error: true);
-      }
+      showZzToast(context, validationError, error: true);
       return;
     }
     if (name == widget.title) {
@@ -3121,11 +2892,11 @@ class _FocusToolbarState extends State<_FocusToolbar> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 进入提示：短暂浮现后淡出（150ms，§5.4 动效规范），不拦截交互。
+        // 进入提示：短暂浮现后淡出，不拦截交互。
         IgnorePointer(
           child: AnimatedOpacity(
             opacity: _showHint ? 1 : 0,
-            duration: const Duration(milliseconds: 150),
+            duration: const Duration(milliseconds: 300),
             child: Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -3388,10 +3159,8 @@ class _NoticeBar extends StatelessWidget {
 /// 焦点暗淡蒙层宿主：把编辑器包进 Stack，叠加一层 IgnorePointer 的 CustomPaint，
 /// 对「当前段落块」上/下方绘制页面底色暗带（内容宽度内）。
 ///
-/// 重绘走 painter 的 repaint Listenable（controller / scrollController /
-/// 文档变更流），不走 setState——滚动逐像素只触发重绘，不重建 Stack。
-/// 亮区边界由 painter 向新目标 ease-out 柔和插值（iA Writer 式跟随），
-/// 避免 drawRect 瞬跳；overlay 不拦截输入/滚动/选区。
+/// 订阅 controller（选区/文档变更）与 scrollController（滚动）触发重绘，
+/// 实现逐帧跟随；overlay 不拦截输入/滚动/选区。
 class _FocusDimStack extends StatefulWidget {
   const _FocusDimStack({
     required this.stackKey,
@@ -3418,26 +3187,25 @@ class _FocusDimStack extends StatefulWidget {
 class _FocusDimStackState extends State<_FocusDimStack> {
   StreamSubscription<q.DocChange>? _docSub;
 
-  /// 文档变更流 → Listenable 桥（controller/scroll 之外的重绘源）。
-  final _DocChangeRelay _docRelay = _DocChangeRelay();
-
-  /// 亮区插值状态（跨 painter 重建共享，父级 rebuild 不打断跟随）。
-  final _DimSmoothState _smooth = _DimSmoothState();
-
   @override
   void initState() {
     super.initState();
-    _docSub = widget.controller.document.changes.listen(
-      (_) => _docRelay.notify(),
-    );
-    // controller / scrollController 本身是 Listenable，直接作 repaint 源。
+    _docSub = widget.controller.document.changes.listen((_) => _onInvalidated());
+    widget.controller.addListener(_onInvalidated);
+    widget.scrollController.addListener(_onInvalidated);
   }
 
   @override
   void dispose() {
     _docSub?.cancel();
-    _docRelay.dispose();
+    widget.controller.removeListener(_onInvalidated);
+    widget.scrollController.removeListener(_onInvalidated);
     super.dispose();
+  }
+
+  /// 选区 / 文档变更 / 滚动时重绘暗带（geometry 由 painter 在 paint 时实时计算）。
+  void _onInvalidated() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -3454,12 +3222,6 @@ class _FocusDimStackState extends State<_FocusDimStack> {
                 controller: widget.controller,
                 stackKey: widget.stackKey,
                 dimColor: widget.dimColor,
-                smooth: _smooth,
-                repaint: Listenable.merge([
-                  widget.controller,
-                  widget.scrollController,
-                  _docRelay,
-                ]),
               ),
             ),
           ),
@@ -3469,75 +3231,28 @@ class _FocusDimStackState extends State<_FocusDimStack> {
   }
 }
 
-/// 文档变更流 → Listenable 桥。
-class _DocChangeRelay extends ChangeNotifier {
-  void notify() => notifyListeners();
-}
-
-/// 亮区插值状态：当前平滑边界 + 上次绘制时刻（跨 painter 重建共享）。
-class _DimSmoothState {
-  double? top;
-  double? bottom;
-  DateTime? lastPaint;
-}
-
 class _FocusDimPainter extends CustomPainter {
   _FocusDimPainter({
     required this.editorKey,
     required this.controller,
     required this.stackKey,
     required this.dimColor,
-    required this.smooth,
-    required Listenable repaint,
-  }) : super(repaint: repaint);
+  });
 
   final GlobalKey<q.QuillRawEditorState> editorKey;
   final q.QuillController controller;
   final GlobalKey stackKey;
   final Color dimColor;
-  final _DimSmoothState smooth;
-
-  /// 亮区向新边界收敛的时间窗（ease-out，iA Writer 式柔和跟随）。
-  static const int _easeWindowMs = 120;
 
   @override
   void paint(Canvas canvas, Size size) {
     final range = _highlightRange(size);
-    final now = DateTime.now();
-    if (range == null) {
-      // 无可绘制亮区（无文档/选区无效）：复位插值状态，下次出现直接就位。
-      smooth.top = null;
-      smooth.bottom = null;
-      smooth.lastPaint = null;
-      return;
-    }
+    if (range == null) return;
     final paint = Paint()..color = dimColor;
-    final (targetTop, targetBottom) = range;
-    double top;
-    double bottom;
-    final lastPaint = smooth.lastPaint;
-    if (smooth.top == null ||
-        smooth.bottom == null ||
-        lastPaint == null ||
-        now.difference(lastPaint).inMilliseconds >= _easeWindowMs) {
-      // 首次出现或绘制间隔超过收敛窗：直接就位，不产生跨帧拖影。
-      top = targetTop;
-      bottom = targetBottom;
-    } else {
-      // 帧间隔归一到收敛窗做 ease-out 插值：滚动/光标跳行时亮区柔和跟随，
-      // 帧率无关（长间隔一步到位），静止若干帧后精确收敛到目标边界。
-      final t = now.difference(lastPaint).inMilliseconds / _easeWindowMs;
-      final k = Curves.easeOut.transform(t.clamp(0.0, 1.0));
-      top = smooth.top! + (targetTop - smooth.top!) * k;
-      bottom = smooth.bottom! + (targetBottom - smooth.bottom!) * k;
-    }
-    smooth.top = top;
-    smooth.bottom = bottom;
-    smooth.lastPaint = now;
-    final topRect = Rect.fromLTRB(0, 0, size.width, top);
-    if (topRect.height > 0) canvas.drawRect(topRect, paint);
-    final bottomRect = Rect.fromLTRB(0, bottom, size.width, size.height);
-    if (bottomRect.height > 0) canvas.drawRect(bottomRect, paint);
+    final top = Rect.fromLTRB(0, 0, size.width, range.$1);
+    if (top.height > 0) canvas.drawRect(top, paint);
+    final bottom = Rect.fromLTRB(0, range.$2, size.width, size.height);
+    if (bottom.height > 0) canvas.drawRect(bottom, paint);
   }
 
   /// 亮区（当前段落块）在宿主 Stack 坐标系下的 `[top, bottom]`；
@@ -3599,6 +3314,5 @@ class _FocusDimPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _FocusDimPainter oldDelegate) =>
-      oldDelegate.dimColor != dimColor; // 重绘由 repaint Listenable 驱动
+  bool shouldRepaint(covariant _FocusDimPainter oldDelegate) => true;
 }

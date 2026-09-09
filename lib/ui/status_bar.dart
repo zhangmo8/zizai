@@ -11,7 +11,6 @@ import '../core/writing_session.dart';
 import '../state/library_controller.dart';
 import '../state/settings_controller.dart';
 import 'glass.dart';
-import 'zz.dart' show ZzPressable;
 
 class StatusBar extends StatefulWidget {
   const StatusBar({
@@ -177,8 +176,7 @@ class _StatusBarState extends State<StatusBar> {
                         : ValueListenableBuilder<int?>(
                             valueListenable: widget.library.liveWords,
                             builder: (context, live, _) {
-                              final words =
-                                  live ??
+                              final words = live ??
                                   widget.library.currentDocument?.words ??
                                   0;
                               return Text(
@@ -203,34 +201,40 @@ class _StatusBarState extends State<StatusBar> {
   }
 }
 
-/// 可点 chip（今日目标 / 备份入口）：hover/pressed 两态经 ZzPressable
-/// （全局 NoSplash，InkWell 无按压反馈）。
-class _StatusChip extends StatelessWidget {
+class _StatusChip extends StatefulWidget {
   const _StatusChip({required this.onTap, required this.child});
 
   final VoidCallback onTap;
   final Widget child;
 
   @override
+  State<_StatusChip> createState() => _StatusChipState();
+}
+
+class _StatusChipState extends State<_StatusChip> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
-    return ZzPressable(
-      onTap: onTap,
-      builder: (context, hover, pressed) => AnimatedContainer(
-        duration: const Duration(milliseconds: 90),
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-        decoration: BoxDecoration(
-          color: pressed
-              ? appColors.rowSelected
-              : hover
-              ? appColors.surfaceHover
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: DefaultTextStyle.merge(
-          style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
-          child: child,
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 90),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          decoration: BoxDecoration(
+            color: _hover ? appColors.surfaceHover : Colors.transparent,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+            child: widget.child,
+          ),
         ),
       ),
     );
@@ -302,8 +306,7 @@ class _SessionChipState extends State<_SessionChip> {
     final appColors = appColorsOf(context);
     final duration = formatSessionDuration(snap.duration);
     final wph = snap.wordsPerHour;
-    final tooltip =
-        '本次写作 +${snap.words} 字 · $duration'
+    final tooltip = '本次写作 +${snap.words} 字 · $duration'
         '${wph > 0 ? ' · $wph 字/小时' : ''}';
     return Tooltip(
       message: tooltip,

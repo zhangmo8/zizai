@@ -63,12 +63,6 @@ void main() {
     }
   }
 
-  /// 推进门控 AnimatedSwitcher 的 150ms 过渡（书架 ↔ 工作区切换），
-  /// 过渡期内新旧子树并存，需走完 fake clock 断言才唯一。
-  Future<void> settleGateTransition(WidgetTester tester) async {
-    await tester.pump(const Duration(milliseconds: 200));
-  }
-
   testWidgets('空库：进入笔记本管理页（无工作区）', (tester) async {
     await pumpAtSize(tester, const Size(1200, 800));
     final (library, settings) = (await tester.runAsync(() => makeApp()))!;
@@ -115,7 +109,6 @@ void main() {
     // 从书架点书 → 进入单书工作区，恢复上次打开的章节
     await tester.tap(find.text('小说').first);
     await settleDatabaseWrite(tester);
-    await settleGateTransition(tester);
     expect(find.byType(LibraryHome), findsNothing);
     expect(find.byType(Sidebar), findsOneWidget);
     // 创建时含「正文」2 字；保存「正文一二三」5 字 → 今日增量 3
@@ -130,7 +123,6 @@ void main() {
   Future<void> enterBookFromShelf(WidgetTester tester) async {
     await tester.tap(find.text('小说').first);
     await settleDatabaseWrite(tester);
-    await settleGateTransition(tester);
     expect(find.byType(Sidebar), findsOneWidget);
   }
 
@@ -147,7 +139,6 @@ void main() {
     await tester.tap(find.byTooltip('返回笔记本管理'));
     // closeNotebook 先 await 编辑器 beforeSwitchSave（真实写库），多轮推进后切回管理页。
     await settleDatabaseWrite(tester);
-    await settleGateTransition(tester);
     expect(find.byType(LibraryHome), findsOneWidget);
     expect(find.byType(Sidebar), findsNothing);
     expect(library.currentNotebook, isNull);
@@ -214,7 +205,6 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('小说').first);
     await settleDatabaseWrite(tester);
-    await settleGateTransition(tester);
     // 移动端 Sidebar 在 Drawer 内，未打开时不上树 → 以门控状态断言工作区。
     expect(find.byType(LibraryHome), findsNothing);
     expect(library.currentNotebook, isNotNull);
@@ -233,7 +223,6 @@ void main() {
 
     await systemBack(tester);
     await settleDatabaseWrite(tester);
-    await settleGateTransition(tester);
 
     expect(find.byType(LibraryHome), findsOneWidget);
     expect(find.byType(Sidebar), findsNothing);
@@ -278,9 +267,6 @@ void main() {
     expect(find.byType(Sidebar), findsNothing);
 
     await systemBack(tester);
-    // chrome 恢复走 _ChromeTransition 的 150ms 过渡，过渡期内新旧状态栏
-    // 并存，推进 fake clock 后再断言。
-    await tester.pump(const Duration(milliseconds: 200));
 
     // 退出沉浸：FocusView.focusMode=false（其 widget 常驻树中），chrome 恢复；
     // 仍是工作区（未回书架、未退 App）。移动端 Sidebar 在 Drawer 内不上树，

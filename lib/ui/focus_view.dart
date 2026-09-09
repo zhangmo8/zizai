@@ -54,52 +54,17 @@ class FocusView extends StatelessWidget {
               top: 0,
               left: 0,
               right: 0,
-              // 热区 150ms fade 入场（§5.4），避免进入沉浸时硬切出现。
-              child: _FadeIn(
-                child: _AndroidHotZone(
-                  onExit: onExit,
-                  liveWords: liveWords,
-                  fallbackWords: fallbackWords,
-                  todayDelta: todayDelta,
-                  dailyGoal: dailyGoal,
-                  goalEnabled: goalEnabled,
-                ),
+              child: _AndroidHotZone(
+                onExit: onExit,
+                liveWords: liveWords,
+                fallbackWords: fallbackWords,
+                todayDelta: todayDelta,
+                dailyGoal: dailyGoal,
+                goalEnabled: goalEnabled,
               ),
             ),
         ],
       ),
-    );
-  }
-}
-
-/// 入场淡入：150ms ease-out（挂载时 0→1，仅入场，退场瞬时）。
-class _FadeIn extends StatefulWidget {
-  const _FadeIn({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_FadeIn> createState() => _FadeInState();
-}
-
-class _FadeInState extends State<_FadeIn> {
-  bool _visible = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _visible = true);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedOpacity(
-      opacity: _visible ? 1 : 0,
-      duration: const Duration(milliseconds: 150),
-      curve: Curves.easeOut,
-      child: widget.child,
     );
   }
 }

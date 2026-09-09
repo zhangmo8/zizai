@@ -125,43 +125,26 @@ class _AppGateState extends State<_AppGate> {
     return ListenableBuilder(
       listenable: widget.library,
       builder: (context, _) {
-        // 书架 ↔ 工作区过渡：150ms fade + 0.98→1.0 微缩放（design.md §5.4
-        // 动效 100-150ms ease-out 无弹跳），进出共用同一组时长与曲线。
-        final inWorkspace = widget.library.currentNotebook != null;
-        return AnimatedSwitcher(
-          duration: const Duration(milliseconds: 150),
-          switchInCurve: Curves.easeOut,
-          switchOutCurve: Curves.easeOut,
-          transitionBuilder: (child, animation) => FadeTransition(
-            opacity: animation,
-            child: ScaleTransition(
-              // 0.98 → 1.0 微缩放，进出共用；easeOut 无弹跳。
-              scale: Tween<double>(begin: 0.98, end: 1.0).animate(animation),
-              child: child,
-            ),
-          ),
-          child: inWorkspace
-              ? Shell(
-                  key: const ValueKey('app-gate-shell'),
-                  library: widget.library,
-                  settings: widget.settings,
-                  journal: widget.journal,
-                  logger: widget.logger,
-                  backup: widget.backup,
-                  updateChecker: widget.updateChecker,
-                  snapshots: widget.snapshots,
-                  mcp: widget.mcp,
-                )
-              : LibraryHome(
-                  key: const ValueKey('app-gate-library'),
-                  library: widget.library,
-                  settings: widget.settings,
-                  journal: widget.journal,
-                  logger: widget.logger,
-                  backup: widget.backup,
-                  updateChecker: widget.updateChecker,
-                  mcp: widget.mcp,
-                ),
+        if (widget.library.currentNotebook != null) {
+          return Shell(
+            library: widget.library,
+            settings: widget.settings,
+            journal: widget.journal,
+            logger: widget.logger,
+            backup: widget.backup,
+            updateChecker: widget.updateChecker,
+            snapshots: widget.snapshots,
+            mcp: widget.mcp,
+          );
+        }
+        return LibraryHome(
+          library: widget.library,
+          settings: widget.settings,
+          journal: widget.journal,
+          logger: widget.logger,
+          backup: widget.backup,
+          updateChecker: widget.updateChecker,
+          mcp: widget.mcp,
         );
       },
     );
@@ -393,22 +376,6 @@ abstract final class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(6),
           side: BorderSide(color: hairline),
-        ),
-      ),
-      // Tooltip：深底白字小浮层，hover 500ms 才出现（design.md §4），
-      // 避免扫过工具栏时 tooltip 连环闪烁；淡入淡出保持轻量即时。
-      tooltipTheme: TooltipThemeData(
-        waitDuration: const Duration(milliseconds: 500),
-        showDuration: const Duration(milliseconds: 1500),
-        decoration: BoxDecoration(
-          color: brightness == Brightness.dark
-              ? surfaceRaised
-              : textPrimary,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        textStyle: TextStyle(
-          fontSize: 12,
-          color: brightness == Brightness.dark ? textPrimary : Colors.white,
         ),
       ),
     );

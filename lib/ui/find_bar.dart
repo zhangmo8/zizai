@@ -87,34 +87,19 @@ class FindBarState extends State<FindBar> {
     void Function(String)? onChanged,
     void Function()? onSubmit,
     void Function()? onShiftSubmit,
-    VoidCallback? onArrowDown,
-    VoidCallback? onArrowUp,
   }) {
     return SizedBox(
       width: 168,
       height: 28,
       child: Focus(
         onKeyEvent: (_, event) {
-          if (event is KeyDownEvent) {
-            // Shift+Enter → 上一个（TextField 自身只回调 onSubmitted）。
-            if (event.logicalKey == LogicalKeyboardKey.enter &&
-                HardwareKeyboard.instance.isShiftPressed &&
-                onShiftSubmit != null) {
-              onShiftSubmit();
-              return KeyEventResult.handled;
-            }
-            // ↓ 下一个 / ↑ 上一个（ui-editor.md §查找与替换：
-            // Enter/↓ 下一个、Shift+Enter/↑ 上一个，循环回绕）。
-            if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
-                onArrowDown != null) {
-              onArrowDown();
-              return KeyEventResult.handled;
-            }
-            if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
-                onArrowUp != null) {
-              onArrowUp();
-              return KeyEventResult.handled;
-            }
+          // Shift+Enter → 上一个（TextField 自身只回调 onSubmitted）。
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.enter &&
+              HardwareKeyboard.instance.isShiftPressed &&
+              onShiftSubmit != null) {
+            onShiftSubmit();
+            return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
         },
@@ -173,8 +158,6 @@ class FindBarState extends State<FindBar> {
                 },
                 onSubmit: widget.onNext,
                 onShiftSubmit: widget.onPrev,
-                onArrowDown: widget.onNext,
-                onArrowUp: widget.onPrev,
               ),
               const SizedBox(width: 6),
               SizedBox(
@@ -214,58 +197,41 @@ class FindBarState extends State<FindBar> {
               ),
             ],
           ),
-          // 替换行展开/收起：AnimatedSize 120ms ease-out（design.md §5.4）。
-          // 折叠态用零尺寸占位：FindBar 处于编辑区 Stack 的 loose 约束下，
-          // width: double.infinity 会拿到无界宽度直接布局报错。
-          AnimatedSize(
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOut,
-            alignment: Alignment.topLeft,
-            child: !_showReplace
-                ? const SizedBox(width: 0, height: 0)
-                : Padding(
-                    // 折叠行与替换行的固定间距（原 SizedBox(height:6)）。
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SizedBox(width: 30),
-                        _field(
-                          controller: _replacement,
-                          hint: '替换为',
-                          onSubmit: () => widget.onReplace(_replacement.text),
-                        ),
-                        const SizedBox(width: 6),
-                        TextButton(
-                          onPressed: hasMatch
-                              ? () => widget.onReplace(_replacement.text)
-                              : null,
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: const Size(0, 28),
-                          ),
-                          child: const Text(
-                            '替换',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: hasMatch
-                              ? () => widget.onReplaceAll(_replacement.text)
-                              : null,
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: const Size(0, 28),
-                          ),
-                          child: const Text(
-                            '全部替换',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                        ),
-                      ],
-                    ),
+          if (_showReplace) ...[
+            const SizedBox(height: 6),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(width: 30),
+                _field(
+                  controller: _replacement,
+                  hint: '替换为',
+                  onSubmit: () => widget.onReplace(_replacement.text),
+                ),
+                const SizedBox(width: 6),
+                TextButton(
+                  onPressed: hasMatch
+                      ? () => widget.onReplace(_replacement.text)
+                      : null,
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 28),
                   ),
-          ),
+                  child: const Text('替换', style: TextStyle(fontSize: 12)),
+                ),
+                TextButton(
+                  onPressed: hasMatch
+                      ? () => widget.onReplaceAll(_replacement.text)
+                      : null,
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 28),
+                  ),
+                  child: const Text('全部替换', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

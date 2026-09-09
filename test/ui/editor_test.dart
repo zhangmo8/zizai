@@ -291,98 +291,6 @@ void main() {
     expect(find.byType(FindBar), findsNothing);
   });
 
-  testWidgets('Ctrl/Cmd+K 弹链接对话框并应用链接（接管 quill 内置快捷键不抛异常）', (tester) async {
-    final (library, settings, _, _, _) = (await tester.runAsync(
-      () => makeApp(),
-    ))!;
-    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
-    await tester.pump();
-
-    await tester.tap(find.byType(q.QuillEditor));
-    await tester.pump();
-    final editor = tester.widget<q.QuillEditor>(find.byType(q.QuillEditor));
-    final controller = editor.controller;
-    await typeText(tester, '选中加链接');
-    controller.updateSelection(
-      const TextSelection(baseOffset: 0, extentOffset: 2),
-      q.ChangeSource.local,
-    );
-    await tester.pump();
-
-    // Cmd/Cmd+K → 链接对话框（quill 内置快捷键未接本地化，按下必抛；
-    // 接管后必须由应用对话框承接）。
-    await press(tester, [modifierKey(), LogicalKeyboardKey.keyK]);
-    await settle(tester);
-    expect(find.byType(Dialog), findsOneWidget);
-
-        await tester.enterText(
-      // 链接对话框内的输入框（树里另有侧栏筛选框）。
-      find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)),
-      'example.com/path',
-    );
-    await tester.tap(find.text('确定'));
-    await settle(tester);
-
-    expect(find.byType(Dialog), findsNothing);
-    final link = controller.getSelectionStyle().attributes['link'];
-    expect(link?.value, 'https://example.com/path');
-  });
-
-  testWidgets('Esc 关闭查找条不折叠当前命中选区', (tester) async {
-    final (library, settings, _, _, _) = (await tester.runAsync(
-      () => makeApp(),
-    ))!;
-    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
-    await tester.pump();
-
-    await typeText(tester, '你好世界你好世界');
-    await press(tester, [modifierKey(), LogicalKeyboardKey.keyF]);
-        // 查找框：树里另有侧栏筛选框（排序在前），必须锚定 FindBar 子树。
-    await tester.enterText(
-      find.descendant(of: find.byType(FindBar), matching: find.byType(TextField)),
-      '你好',
-    );
-    await tester.pump();
-    final editor = tester.widget<q.QuillEditor>(find.byType(q.QuillEditor));
-    final controller = editor.controller;
-    // 首个命中已被选中（视觉锚点）。
-    expect(controller.selection.isCollapsed, isFalse);
-
-    // Esc：查找条关闭，命中选区保持展开（不被 _onDismissToolbar 折叠）。
-    await press(tester, [LogicalKeyboardKey.escape]);
-    await settle(tester);
-    expect(find.byType(FindBar), findsNothing);
-    expect(controller.selection.isCollapsed, isFalse);
-    expect(controller.selection.start, 0);
-  });
-
-  testWidgets('查找激活时编辑触发匹配重算 150ms 防抖', (tester) async {
-    final (library, settings, _, _, _) = (await tester.runAsync(
-      () => makeApp(),
-    ))!;
-    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
-    await tester.pump();
-
-    await typeText(tester, '你好世界你好世界');
-    await press(tester, [modifierKey(), LogicalKeyboardKey.keyF]);
-        // 查找框：树里另有侧栏筛选框（排序在前），必须锚定 FindBar 子树。
-    await tester.enterText(
-      find.descendant(of: find.byType(FindBar), matching: find.byType(TextField)),
-      '你好',
-    );
-    await tester.pump();
-    expect(find.text('1/2'), findsOneWidget);
-
-    // 编辑文档新增一处命中：150ms 防抖内计数不刷新（不打断输入）。
-    await insertAtCursor(tester, '你好');
-    await tester.pump();
-    expect(find.text('1/2'), findsOneWidget);
-
-    // 防抖到期 → 计数刷新为 3 处（编辑路径只刷新计数，不选中）。
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('1/3'), findsOneWidget);
-  });
-
   testWidgets('上下文工具栏：选中浮现 → 加粗 → Esc 收起', (tester) async {
     final (library, settings, _, _, _) = (await tester.runAsync(
       () => makeApp(),
@@ -421,13 +329,11 @@ void main() {
     final (library, settings, _, _, _) = (await tester.runAsync(
       () => makeApp(),
     ))!;
-    // 窗口尺寸在首帧前设定：避免 pumpWidget 后改尺寸触发 AnimatedSize
-    // 动画，顶栏/工具栏在动画中错位导致 tap 不命中。
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
     await tester.pump();
 
     // 无选区时工具栏即常驻可见（不随选中浮现）。
@@ -465,13 +371,11 @@ void main() {
     final (library, settings, _, _, _) = (await tester.runAsync(
       () => makeApp(),
     ))!;
-    // 窗口尺寸在首帧前设定：避免 pumpWidget 后改尺寸触发 AnimatedSize
-    // 动画，顶栏/工具栏在动画中错位导致 tap 不命中。
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
     await tester.pump();
 
     // 聚焦编辑器后按快捷键
@@ -482,8 +386,6 @@ void main() {
       LogicalKeyboardKey.shiftLeft,
       LogicalKeyboardKey.keyF,
     ]);
-    // chrome 进出场走 150ms 过渡（fade + 高度渐变），等动画完成再断言。
-    await tester.pumpAndSettle();
 
     // chrome 隐藏：状态栏 / 侧边栏 / 顶栏（含文档名）
     expect(find.textContaining('今日'), findsNothing);
@@ -496,9 +398,8 @@ void main() {
     // 沉浸态：编辑器仍在
     expect(find.byType(q.QuillEditor), findsOneWidget);
 
-    // Esc 退出 → chrome 恢复，悬浮工具栏消失（等 150ms 过渡完成）
+    // Esc 退出 → chrome 恢复，悬浮工具栏消失
     await press(tester, [LogicalKeyboardKey.escape]);
-    await tester.pumpAndSettle();
     expect(find.textContaining('今日'), findsOneWidget);
     expect(find.byTooltip('退出沉浸 (Esc)'), findsNothing);
   });
@@ -507,13 +408,11 @@ void main() {
     final (library, settings, _, _, _) = (await tester.runAsync(
       () => makeApp(),
     ))!;
-    // 窗口尺寸在首帧前设定：避免 pumpWidget 后改尺寸触发 AnimatedSize
-    // 动画，顶栏/工具栏在动画中错位导致 tap 不命中。
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
     await tester.pump();
 
     expect(settings.settings.focusDim, isFalse);
@@ -533,11 +432,6 @@ void main() {
     expect(settings.settings.focusDim, isTrue);
     expect(find.byTooltip('关闭暗淡非当前行'), findsOneWidget);
     // 蒙层 CustomPaint 已挂载且渲染无异常（选区/滚动重绘不抛错）。
-    await tester.pump(const Duration(milliseconds: 120));
-    // 开启后继续输入：文档变更经 repaint Listenable 驱动重绘（不走
-    // setState），亮区边界 120ms ease-out 插值跟随，期间不得抛错。
-    await insertAtCursor(tester, '\n第四段');
-    await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
     await tester.runAsync(() => settings.load());
     expect(settings.settings.focusDim, isTrue);

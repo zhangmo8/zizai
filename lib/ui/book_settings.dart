@@ -39,31 +39,15 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
   final FocusNode _goalFocus = FocusNode();
   final FocusNode _volumeFocus = FocusNode();
 
-  /// 非法输入错误态：ZzTextField danger 描边 + 行内「范围」提示。
-  bool _goalError = false;
-  bool _volumeError = false;
-
   String get _notebookId => widget.notebook.id;
 
   @override
   void initState() {
     super.initState();
-    _goalController.text = widget.settings
-        .goalForNotebook(_notebookId)
-        .words
-        .toString();
-    _volumeController.text = widget.settings
-        .volumeForNotebook(_notebookId)
-        .chapters
-        .toString();
-    // 失焦提交：此前只在 onSubmitted 落库、失焦即丢输入；现在失去焦点时
-    // 也按当前文本提交（合法才落库，非法亮错误态，不静默丢弃）。
-    _goalFocus.addListener(() {
-      if (!_goalFocus.hasFocus) _submitGoal();
-    });
-    _volumeFocus.addListener(() {
-      if (!_volumeFocus.hasFocus) _submitVolume();
-    });
+    _goalController.text =
+        widget.settings.goalForNotebook(_notebookId).words.toString();
+    _volumeController.text =
+        widget.settings.volumeForNotebook(_notebookId).chapters.toString();
     if (widget.autoFocusGoal) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _goalFocus.requestFocus();
@@ -85,33 +69,6 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
 
   void _setVolumeChapters(int chapters) =>
       widget.settings.setVolumeForNotebook(_notebookId, chapters: chapters);
-
-  /// 提交每日目标（回车 / 失焦）：非法值亮 danger 描边 + 行内提示，
-  /// 不落库；合法且与当前值不同才提交。
-  void _submitGoal() {
-    final n = int.tryParse(_goalController.text.trim());
-    if (n == null || n < 100 || n > 50000) {
-      if (mounted && !_goalError) setState(() => _goalError = true);
-      return;
-    }
-    if (mounted && _goalError) setState(() => _goalError = false);
-    if (n != widget.settings.goalForNotebook(_notebookId).words) {
-      _setGoal(n);
-    }
-  }
-
-  /// 提交每卷章数（回车 / 失焦），规则同 [_submitGoal]，范围 1–500。
-  void _submitVolume() {
-    final n = int.tryParse(_volumeController.text.trim());
-    if (n == null || n < 1 || n > 500) {
-      if (mounted && !_volumeError) setState(() => _volumeError = true);
-      return;
-    }
-    if (mounted && _volumeError) setState(() => _volumeError = false);
-    if (n != widget.settings.volumeForNotebook(_notebookId).chapters) {
-      _setVolumeChapters(n);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -168,9 +125,9 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
                                 value: goal.enabled,
                                 onChanged: (enabled) =>
                                     widget.settings.updateNotebookGoal(
-                                      _notebookId,
-                                      enabled: enabled,
-                                    ),
+                                  _notebookId,
+                                  enabled: enabled,
+                                ),
                               ),
                               description: '关闭后不在状态栏和沉浸模式显示',
                             ),
@@ -185,18 +142,17 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
                                     focusNode: _goalFocus,
                                     hint: '100–50000',
                                     keyboardType: TextInputType.number,
-                                    error: _goalError,
-                                    // 输入即清错误态；回车/失焦提交（见 initState）。
-                                    onChanged: (_) {
-                                      if (_goalError) {
-                                        setState(() => _goalError = false);
+                                    onSubmitted: (v) {
+                                      final n = int.tryParse(v.trim());
+                                      if (n != null &&
+                                          n >= 100 &&
+                                          n <= 50000) {
+                                        _setGoal(n);
                                       }
                                     },
-                                    onSubmitted: (_) => _submitGoal(),
                                   ),
                                 ),
                                 description: '只计入这本书今天新增的文字',
-                                errorText: _goalError ? '范围 100–50000' : null,
                               ),
                           ],
                         ),
@@ -206,7 +162,8 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
                             _row(
                               '行首自动缩进',
                               ZzSwitch(
-                                value: settings.indentForNotebook(_notebookId),
+                                value:
+                                    settings.indentForNotebook(_notebookId),
                                 onChanged: (v) => widget.settings
                                     .setIndentForNotebook(_notebookId, v),
                               ),
@@ -225,8 +182,14 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
                                     ? '正序（旧章在上）'
                                     : '倒序（新章在上）',
                                 options: const [
-                                  (label: '正序（旧章在上）', value: 'asc'),
-                                  (label: '倒序（新章在上）', value: 'desc'),
+                                  (
+                                    label: '正序（旧章在上）',
+                                    value: 'asc',
+                                  ),
+                                  (
+                                    label: '倒序（新章在上）',
+                                    value: 'desc',
+                                  ),
                                 ],
                                 onChanged: (order) => widget.settings
                                     .setDocsOrder(_notebookId, order),
@@ -244,9 +207,9 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
                                 value: volume.enabled,
                                 onChanged: (enabled) =>
                                     widget.settings.setVolumeForNotebook(
-                                      _notebookId,
-                                      enabled: enabled,
-                                    ),
+                                  _notebookId,
+                                  enabled: enabled,
+                                ),
                               ),
                               description: '开启后按卷在目录里组织章节',
                             ),
@@ -263,7 +226,8 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
                                     (label: '手动分卷', value: VolumeMode.manual),
                                   ],
                                   onChanged: (mode) async {
-                                    await widget.settings.setVolumeForNotebook(
+                                    await widget.settings
+                                        .setVolumeForNotebook(
                                       _notebookId,
                                       mode: mode,
                                     );
@@ -283,17 +247,15 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
                                       focusNode: _volumeFocus,
                                       hint: '1–500',
                                       keyboardType: TextInputType.number,
-                                      error: _volumeError,
-                                      onChanged: (_) {
-                                        if (_volumeError) {
-                                          setState(() => _volumeError = false);
+                                      onSubmitted: (v) {
+                                        final n = int.tryParse(v.trim());
+                                        if (n != null && n >= 1 && n <= 500) {
+                                          _setVolumeChapters(n);
                                         }
                                       },
-                                      onSubmitted: (_) => _submitVolume(),
                                     ),
                                   ),
                                   description: '第 1~N 章为第一卷，之后每 N 章一卷',
-                                  errorText: _volumeError ? '范围 1–500' : null,
                                 ),
                             ],
                           ],
@@ -310,12 +272,7 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
     );
   }
 
-  Widget _row(
-    String label,
-    Widget control, {
-    String? description,
-    String? errorText,
-  }) {
+  Widget _row(String label, Widget control, {String? description}) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return Padding(
@@ -328,26 +285,24 @@ class _BookSettingsDialogState extends State<BookSettingsDialog> {
               Expanded(
                 child: Text(
                   label,
-                  style: TextStyle(fontSize: 13, color: colors.onSurface),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.onSurface,
+                  ),
                 ),
               ),
               control,
             ],
           ),
-          if (errorText != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Text(
-                errorText,
-                style: TextStyle(fontSize: 12, color: colors.error),
-              ),
-            )
-          else if (description != null)
+          if (description != null)
             Padding(
               padding: const EdgeInsets.only(top: 3),
               child: Text(
                 description,
-                style: TextStyle(fontSize: 12, color: appColors.textTertiary),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: appColors.textTertiary,
+                ),
               ),
             ),
         ],

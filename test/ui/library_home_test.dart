@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:zi_zai/app.dart';
@@ -75,12 +74,7 @@ void main() {
 
   testWidgets('网格：卡片显示书名 + 章节数/字数，无封面', (tester) async {
     final (library, settings) = (await tester.runAsync(
-      () => makeApp(
-        tree: [
-          ('小说', ['第一章', '第二章']),
-          ('随笔', []),
-        ],
-      ),
+      () => makeApp(tree: [('小说', ['第一章', '第二章']), ('随笔', [])]),
     ))!;
     await pumpHome(tester, library, settings);
 
@@ -94,12 +88,7 @@ void main() {
 
   testWidgets('视图切换：grid ↔ list（带过渡动画 + 持久化）', (tester) async {
     final (library, settings) = (await tester.runAsync(
-      () => makeApp(
-        tree: [
-          ('小说', ['第一章']),
-          ('随笔', []),
-        ],
-      ),
+      () => makeApp(tree: [('小说', ['第一章']), ('随笔', [])]),
     ))!;
     await pumpHome(tester, library, settings);
 
@@ -137,11 +126,7 @@ void main() {
 
   testWidgets('点书 → openNotebook（进入单书工作区）', (tester) async {
     final (library, settings) = (await tester.runAsync(
-      () => makeApp(
-        tree: [
-          ('小说', ['第一章']),
-        ],
-      ),
+      () => makeApp(tree: [('小说', ['第一章'])]),
     ))!;
     await pumpHome(tester, library, settings);
 
@@ -149,58 +134,6 @@ void main() {
     await drain(tester);
     expect(library.currentNotebook?.name, '小说');
     expect(library.currentDocument?.title, '第一章');
-  });
-
-  testWidgets('书架键盘导航：Enter 打开焦点卡片，方向键移动焦点', (tester) async {
-    final (library, settings) = (await tester.runAsync(
-      () => makeApp(
-        tree: [
-          ('小说', ['第一章']),
-          ('随笔', []),
-        ],
-      ),
-    ))!;
-    await pumpHome(tester, library, settings);
-
-    // 定位第一张卡片的焦点节点：FocusableActionDetector 的 Focus 节点在
-    // state 内部创建（widget.focusNode 为 null），须从卡片子树 context 用
-    // Focus.of 解析。
-    final cards = find.ancestor(
-      of: find.text('小说'),
-      matching: find.byType(FocusableActionDetector),
-    );
-    expect(cards, findsOneWidget);
-    final cardNode = Focus.of(tester.element(find.text('小说')));
-    cardNode.requestFocus();
-    await tester.pump();
-
-    // Enter 打开（ActivateIntent → onOpenNotebook）。
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await drain(tester);
-    expect(library.currentNotebook?.name, '小说');
-  });
-
-  testWidgets('书架键盘导航：方向键在网格内移动焦点', (tester) async {
-    final (library, settings) = (await tester.runAsync(
-      () => makeApp(tree: [('甲', []), ('乙', []), ('丙', []), ('丁', [])]),
-    ))!;
-    await pumpHome(tester, library, settings);
-
-    FocusNode focusOf(String name) =>
-        Focus.of(tester.element(find.text(name)));
-
-    final first = focusOf('甲');
-    first.requestFocus();
-    await tester.pump();
-
-    // 网格（默认 3 列）：甲在 (0,0)，向右 → 相邻卡片（乙）。
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await tester.pump();
-    expect(
-      FocusManager.instance.primaryFocus,
-      focusOf('乙'),
-      reason: '方向键应把焦点从甲移到右侧相邻卡片乙',
-    );
   });
 
   testWidgets('改名/删除：⋮ 菜单', (tester) async {

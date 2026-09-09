@@ -71,7 +71,7 @@ CupertinoSwitch/Slider/Dialog、毛玻璃层次、系统蓝 accent。目标是�
 ### 5.0 两层结构：笔记本管理层 + 单书工作区
 - **笔记本管理层（LibraryHome）= 应用入口**：网格/列表展示全部笔记本（卡片无封面，显示书名 + 章节数 + 总字数），右上角 grid/list 视图切换 + 新建笔记本 + 全局设置。
 - 点书 → 单书工作区（Shell）；返回（侧边栏顶栏 ←）回管理层。进入/退出由 `currentNotebook` 声明式驱动，不做 Navigator 栈。
-- 启动停在书架（2026-08 用户裁定，见 backlog #35）；进书时才恢复 `last_open` 章节，直达上次写作位置。
+- 启动时若存在 `last_open` 记录，恢复上次的书（resume 进工作区）。
 
 ### 5.1 侧边栏（单书）
 - 底色 `bg-sidebar`，条目 28px 高、4px 圆角 hover。

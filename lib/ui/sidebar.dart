@@ -7,7 +7,6 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 
 import '../app.dart' show AppColors, appColorsOf;
 import '../core/models.dart';
@@ -144,7 +143,6 @@ String? _notebookOfInsertion(List<TreeRowRef> remaining, int insertAt) {
   int oldIndex,
   int newIndex, {
   bool ascending = true,
-  Set<String> collapsedVolumeIds = const {},
 }) {
   if (oldIndex < 0 || oldIndex >= refs.length) return null;
   final dragged = refs[oldIndex];
@@ -206,11 +204,6 @@ String? _notebookOfInsertion(List<TreeRowRef> remaining, int insertAt) {
     targetVolume = currentVolume;
     indexInVolume = sectionCount;
   }
-  // 折叠卷不可拖入：落到折叠卷头边界的拖拽直接忽略（卷内容不可见，
-  // 移入容易造成「章节消失」的错觉；卷头仍作分区边界保留在 refs 中）。
-  if (targetVolume != null && collapsedVolumeIds.contains(targetVolume)) {
-    return null;
-  }
   if (!ascending) {
     // 倒序展示：卷内展示序与数据序相反，插入位换算回数据序。
     indexInVolume = (counts[targetVolume] ?? 0) - indexInVolume;
@@ -271,21 +264,6 @@ class Sidebar extends StatefulWidget {
 class _SidebarState extends State<Sidebar> {
   _EditSession? _editing;
 
-  // ── 选中章滚动定位（切书 / ⌥↑⌥↓ / 全书搜索与字数分布跳章 / 启动恢复）──
-  /// 树滚动控制器（ReorderableListView 与筛选平铺列表共用，二者不同时在树）。
-  final ScrollController _treeScroll = ScrollController();
-
-  /// 挂在当前选中章节行上的 key，定位滚动用。
-  final GlobalKey _selectedRowKey = GlobalKey();
-
-  /// 上一次见到的书 / 文档 id：变更后 post-frame 滚动定位。
-  String? _trackedNotebookId;
-  String? _trackedDocumentId;
-
-  // ── 分卷折叠（仅内存，不持久化）──
-  /// 已折叠卷的 id 集合：手动卷用 vol.id，自动卷用「卷序号字符串」。
-  final Set<String> _collapsedVolumes = <String>{};
-
   // ── 章节标题筛选（平铺只读视图，见 ui-sidebar.md §章节标题筛选）──
   final TextEditingController _filterController = TextEditingController();
   String _filterQuery = '';
@@ -301,10 +279,6 @@ class _SidebarState extends State<Sidebar> {
     super.initState();
     widget.library.addListener(_onLibraryChanged);
     widget.settings.addListener(_onLibraryChanged);
-    // 挂载后把当前选中章节滚进视口（进书恢复较后章节 / 侧栏重新展开）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _ensureSelectedVisible();
-    });
   }
 
   @override
@@ -325,7 +299,6 @@ class _SidebarState extends State<Sidebar> {
     widget.library.removeListener(_onLibraryChanged);
     widget.settings.removeListener(_onLibraryChanged);
     _filterController.dispose();
-    _treeScroll.dispose();
     super.dispose();
   }
 
@@ -338,48 +311,7 @@ class _SidebarState extends State<Sidebar> {
       _filterQuery = '';
     }
     _filterNotebookId = nbId;
-    // 书 / 当前文档变更（切书、switchDocument、搜索与字数分布跳章、键盘切章）
-    // → 树重建后把选中行滚进视口。
-    final docId = widget.library.currentDocument?.id;
-    final docChanged = docId != _trackedDocumentId;
-    final nbChanged = nbId != _trackedNotebookId;
-    _trackedNotebookId = nbId;
-    _trackedDocumentId = docId;
-    if (mounted && (docChanged || nbChanged)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _ensureSelectedVisible();
-      });
-    }
     if (mounted) setState(() {});
-  }
-
-  /// 选中章节滚动定位：已完整可见时不滚（点击选中不跳动）；不可见或部分
-  /// 可见时按最小滚动量滚入视口，顶部留一点余量。行被筛选掉 / 列表未挂载
-  /// 时静默跳过。动效 150ms easeOut（design.md §5.4）。
-  void _ensureSelectedVisible() {
-    final ctx = _selectedRowKey.currentContext;
-    if (ctx == null || !_treeScroll.hasClients) return;
-    final row = ctx.findRenderObject();
-    if (row is! RenderBox || !row.attached) return;
-    final viewport = RenderAbstractViewport.maybeOf(row);
-    if (viewport == null) return;
-    final position = _treeScroll.position;
-    final leading = viewport.getOffsetToReveal(row, 0).offset;
-    final trailing = viewport.getOffsetToReveal(row, 1).offset;
-    final pixels = position.pixels;
-    final extent = position.viewportDimension;
-    // 行整体落在当前可视区间内 → 已完整可见，不打扰。
-    if (leading >= pixels && trailing <= pixels + extent) return;
-    const margin = 24.0; // 顶部余量：定位后行上方留一口气
-    final target = (leading - margin).clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
-    position.animateTo(
-      target,
-      duration: const Duration(milliseconds: 150),
-      curve: Curves.easeOut,
-    );
   }
 
   bool _isEditingDocument(String id) =>
@@ -630,13 +562,8 @@ class _SidebarState extends State<Sidebar> {
   }
 
   /// 筛选词变化（trim 后存态；千章 contains 毫秒级，无需防抖）。
-  /// 清空筛选恢复完整树后，同样把选中章滚进视口（定位可能刚被筛选藏起）。
-  void _onFilterChanged(String value) {
-    setState(() => _filterQuery = value.trim());
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _ensureSelectedVisible();
-    });
-  }
+  void _onFilterChanged(String value) =>
+      setState(() => _filterQuery = value.trim());
 
   /// 章节标题筛选（平铺只读视图）：只列标题命中的章节。
   ///
@@ -666,7 +593,6 @@ class _SidebarState extends State<Sidebar> {
       );
     }
     return ListView.builder(
-      controller: _treeScroll, // 选中章定位滚动共用（筛选态与完整树不同时在树）
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 18),
       itemCount: matches.length,
       itemBuilder: (context, i) =>
@@ -729,10 +655,9 @@ class _SidebarState extends State<Sidebar> {
       final orderedChunks = ascending ? chunks : chunks.reversed.toList();
       for (var ci = 0; ci < orderedChunks.length; ci++) {
         final chunk = orderedChunks[ci];
-        // 卷序号按数据序固定：倒序展示时最后一个数据块（最新章）在最上。
-        final number = ascending ? ci + 1 : chunks.length - ci;
         if (grouped) {
-          final collapsed = _collapsedVolumes.contains('$number');
+          // 卷序号按数据序固定：倒序展示时最后一个数据块（最新章）在最上。
+          final number = ascending ? ci + 1 : chunks.length - ci;
           if (_isEditingVolume('$number')) {
             add(
               _editField(
@@ -749,8 +674,6 @@ class _SidebarState extends State<Sidebar> {
                 key: ValueKey('vol-${nb.id}-$number'),
                 title: widget.settings.autoVolumeName(nb.id, number),
                 count: '${chunk.length} 章',
-                collapsed: collapsed,
-                onToggleCollapse: () => _toggleVolumeCollapsed('$number'),
                 menuItems: [
                   _MenuEntry(
                     '重命名',
@@ -773,8 +696,6 @@ class _SidebarState extends State<Sidebar> {
             );
           }
         }
-        // 折叠卷跳过添加章节行（卷头仍保留，作分区边界）。
-        if (_collapsedVolumes.contains('$number') && grouped) continue;
         final chunkDocs = ascending ? chunk : chunk.reversed.toList();
         for (final doc in chunkDocs) {
           if (_isEditingDocument(doc.id)) {
@@ -812,22 +733,12 @@ class _SidebarState extends State<Sidebar> {
 
     return ReorderableListView(
       buildDefaultDragHandles: false,
-      scrollController: _treeScroll, // 选中章滚动定位（_ensureSelectedVisible）
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 18),
       onReorderItem: _onReorderItem,
       proxyDecorator: (child, index, animation) =>
           _dragProxyDecorator(child, animation, colors, appColors),
       children: children,
     );
-  }
-
-  /// 折叠/展开分卷（仅内存态，切书不保留——保持简单）。
-  void _toggleVolumeCollapsed(String volumeKey) {
-    setState(() {
-      if (!_collapsedVolumes.remove(volumeKey)) {
-        _collapsedVolumes.add(volumeKey);
-      }
-    });
   }
 
   /// 「+ 新建章节」行：正序插树末、倒序插树顶共用同一接线。
@@ -877,7 +788,6 @@ class _SidebarState extends State<Sidebar> {
 
     for (final vol in orderedVolumes) {
       final bucket = buckets[vol.id] ?? const <Document>[];
-      final collapsed = _collapsedVolumes.contains(vol.id);
       if (_isEditingVolume(vol.id)) {
         add(
           _editField(
@@ -899,8 +809,6 @@ class _SidebarState extends State<Sidebar> {
             title: vol.name,
             count: '${bucket.length} 章',
             manual: true,
-            collapsed: collapsed,
-            onToggleCollapse: () => _toggleVolumeCollapsed(vol.id),
             menuItems: [
               _MenuEntry(
                 '重命名',
@@ -929,11 +837,8 @@ class _SidebarState extends State<Sidebar> {
           ),
         );
       }
-      // 折叠卷跳过章节行：卷头仍是分区边界（拖拽映射里不可拖入）。
-      if (!collapsed) {
-        for (final doc in bucket) {
-          _addManualDocRow(nb, doc, add, indexOf);
-        }
+      for (final doc in bucket) {
+        _addManualDocRow(nb, doc, add, indexOf);
       }
     }
     // 兜底：无卷残留章节平铺在卷列表末尾（不崩溃，建卷后可用「移动到分卷」归章）。
@@ -994,8 +899,6 @@ class _SidebarState extends State<Sidebar> {
       draggable: draggable,
       document: doc,
       selected: library.currentDocument?.id == doc.id,
-      rowKey: library.currentDocument?.id == doc.id ? _selectedRowKey : null,
-      onSecondaryTapUp: (details) => _showDocumentMenuAt(nb, doc, details),
       onTap: () => library.switchDocument(doc.id),
       onEdit: () => _startEdit(
         _EditSession(
@@ -1032,68 +935,6 @@ class _SidebarState extends State<Sidebar> {
     return tile;
   }
 
-  /// 桌面右键菜单：光标处弹出，条目与行尾 ⋮ 菜单一致（长书管理不必瞄准
-  /// 行尾 16px 小按钮）。
-  void _showDocumentMenuAt(Notebook nb, Document doc, TapUpDetails details) {
-    final library = widget.library;
-    final volume = widget.settings.volumeForNotebook(nb.id);
-    final grouped = volume.enabled && widget.settings.volumeViewGrouped;
-    final manual = grouped && volume.mode == VolumeMode.manual;
-    final moveItems = manual
-        ? <({String label, VoidCallback action})>[
-            for (final v in library.volumesOf(nb.id))
-              (label: v.name, action: () => _moveToVolume(doc, volumeId: v.id)),
-          ]
-        : null;
-    final pos = details.globalPosition;
-    _openSidebarMenu(
-      context,
-      [
-        _MenuEntry(
-          '上移',
-          Icons.arrow_upward,
-          // 正序时「上移」= 数据上移；倒序时展示上移 = 数据下移。
-          action: () =>
-              library.moveDocument(doc.id, up: widget.settings.docsAscending(nb.id)),
-        ),
-        _MenuEntry(
-          '下移',
-          Icons.arrow_downward,
-          action: () =>
-              library.moveDocument(doc.id, up: !widget.settings.docsAscending(nb.id)),
-        ),
-        if (moveItems != null)
-          _MenuEntry(
-            '移动到分卷',
-            Icons.drive_file_move_outline,
-            submenu: moveItems,
-          ),
-        _MenuEntry(
-          '重命名',
-          Icons.drive_file_rename_outline,
-          action: () => _startEdit(
-            _EditSession(
-              id: doc.id,
-              target: _EditTarget.document,
-              initial: doc.title,
-              notebookId: nb.id,
-            ),
-          ),
-        ),
-        _MenuEntry(
-          '删除',
-          Icons.delete_outline,
-          action: () => library.requestDelete(
-            kind: DeletionKind.document,
-            id: doc.id,
-            name: doc.title,
-          ),
-        ),
-      ],
-      anchorRect: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx + 1, pos.dy + 1),
-    );
-  }
-
   /// 拖拽落点：自动/平铺 →（目标笔记本, 位置）；手动 →（目标笔记本, 分卷, 卷内位）。
   ///
   /// onReorderItem 语义：newIndex 是「移除拖拽行之后」的插入位（已调整）。
@@ -1111,7 +952,6 @@ class _SidebarState extends State<Sidebar> {
         oldIndex,
         newIndex,
         ascending: ascending,
-        collapsedVolumeIds: _collapsedVolumes,
       );
       if (target == null) return;
       final (targetNb, volumeId, indexInVolume) = target;
@@ -1336,8 +1176,6 @@ class _VolumeHeader extends StatefulWidget {
     this.count,
     this.manual = false,
     this.menuItems = const [],
-    this.collapsed = false,
-    this.onToggleCollapse,
   });
 
   final String title;
@@ -1350,12 +1188,6 @@ class _VolumeHeader extends StatefulWidget {
 
   final List<_MenuEntry> menuItems;
 
-  /// 折叠态（分卷折叠，仅内存态）；null = 分卷视图未开启折叠能力。
-  final bool collapsed;
-
-  /// 点击卷头切换折叠；null 时卷头不可点（单卷/平铺场景）。
-  final VoidCallback? onToggleCollapse;
-
   @override
   State<_VolumeHeader> createState() => _VolumeHeaderState();
 }
@@ -1367,79 +1199,50 @@ class _VolumeHeaderState extends State<_VolumeHeader> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
-    final tappable = widget.onToggleCollapse != null;
-    final header = Container(
-      height: 30,
-      margin: const EdgeInsets.only(top: 6),
-      padding: const EdgeInsets.only(left: 10, right: 4),
-      decoration: BoxDecoration(
-        color: _hover ? appColors.surfaceHover : Colors.transparent,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Row(
-        children: [
-          if (tappable) ...[
-            // 折叠 chevron：展开朝下、折叠朝右，150ms 旋转（§5.4）。
-            AnimatedRotation(
-              duration: const Duration(milliseconds: 150),
-              curve: Curves.easeOut,
-              turns: widget.collapsed ? 0 : 0.25,
-              child: Icon(
-                Icons.chevron_right,
-                size: 15,
-                color: appColors.textTertiary,
-              ),
-            ),
-            const SizedBox(width: 5),
-          ] else
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Container(
+        height: 30,
+        margin: const EdgeInsets.only(top: 6),
+        padding: const EdgeInsets.only(left: 10, right: 4),
+        decoration: BoxDecoration(
+          color: _hover ? appColors.surfaceHover : Colors.transparent,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(
+          children: [
             Icon(
               widget.manual ? Icons.menu_book_outlined : Icons.folder_outlined,
               size: 15,
               color: appColors.textTertiary,
             ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              widget.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1,
-                color: colors.onSurfaceVariant,
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 1,
+                  color: colors.onSurfaceVariant,
+                ),
               ),
             ),
-          ),
-          if (widget.count != null)
-            Text(
-              widget.count!,
-              style: TextStyle(fontSize: 11, color: appColors.textTertiary),
-            ),
-          if (widget.menuItems.isNotEmpty)
-            _RowMenu(
-              visible: _hover || !isDesktopPlatform,
-              items: widget.menuItems,
-            ),
-        ],
-      ),
-    );
-    if (!tappable) {
-      return MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: header,
-      );
-    }
-    // 卷头整行可点折叠/展开；⋮ 菜单在 trailing 自行消费点击，不受影响。
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onToggleCollapse,
-        child: header,
+            if (widget.count != null)
+              Text(
+                widget.count!,
+                style: TextStyle(fontSize: 11, color: appColors.textTertiary),
+              ),
+            if (widget.menuItems.isNotEmpty)
+              _RowMenu(
+                visible: _hover || !isDesktopPlatform,
+                items: widget.menuItems,
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -1491,8 +1294,6 @@ class _DocumentTile extends StatefulWidget {
     required this.onMoveDown,
     this.moveVolumeItems,
     this.draggable = true,
-    this.rowKey,
-    this.onSecondaryTapUp,
   });
 
   /// 在 ReorderableListView 中的行索引（拖拽手柄定位用）。
@@ -1511,12 +1312,6 @@ class _DocumentTile extends StatefulWidget {
   /// false = 不可拖拽（标题筛选态）：不渲染拖拽手柄，不包装拖拽 listener。
   final bool draggable;
 
-  /// 选中行定位 key（滚动定位用，包装在 tile 外层避免与 ValueKey 冲突）。
-  final Key? rowKey;
-
-  /// 桌面右键菜单（光标处弹出，与 ⋮ 菜单同条目）。
-  final void Function(TapUpDetails details)? onSecondaryTapUp;
-
   @override
   State<_DocumentTile> createState() => _DocumentTileState();
 }
@@ -1527,7 +1322,7 @@ class _DocumentTileState extends State<_DocumentTile> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final row = MouseRegion(
+    return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: _SidebarRow(
@@ -1535,7 +1330,6 @@ class _DocumentTileState extends State<_DocumentTile> {
         hover: _hover,
         selected: widget.selected,
         onTap: widget.onTap,
-        onSecondaryTapUp: widget.onSecondaryTapUp,
         leading: _buildLeading(colors),
         title: widget.document.title,
         titleStyle: TextStyle(
@@ -1565,11 +1359,6 @@ class _DocumentTileState extends State<_DocumentTile> {
         ),
       ),
     );
-    // 选中行定位 key 包装在外层（tile 自身已持有 ValueKey 供列表 diff）。
-    if (widget.rowKey != null) {
-      return KeyedSubtree(key: widget.rowKey, child: row);
-    }
-    return row;
   }
 
   /// 章节行前置图标：平时是章节 icon，桌面端 hover 时切换为拖拽手柄。
@@ -1630,7 +1419,6 @@ class _SidebarRow extends StatelessWidget {
     required this.title,
     required this.titleStyle,
     this.trailing,
-    this.onSecondaryTapUp,
   });
 
   final int depth;
@@ -1641,9 +1429,6 @@ class _SidebarRow extends StatelessWidget {
   final String title;
   final TextStyle titleStyle;
   final Widget? trailing;
-
-  /// 桌面右键菜单；null 不响应右键。
-  final void Function(TapUpDetails details)? onSecondaryTapUp;
 
   @override
   Widget build(BuildContext context) {
@@ -1665,7 +1450,6 @@ class _SidebarRow extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(4),
         onTap: onTap,
-        onSecondaryTapUp: onSecondaryTapUp,
         child: Padding(
           padding: EdgeInsets.only(left: 6 + depth * 22, right: 2),
           child: Row(
@@ -1838,109 +1622,98 @@ class _MenuEntry {
   final List<({String label, VoidCallback action})>? submenu;
 }
 
-/// 侧边栏菜单统一打开入口：⋮ 按钮与行右键共用。
-///
-/// [anchorRect] 为空时锚定当前 context（⋮ 按钮）；右键路径传光标处矩形。
-/// 二级子菜单锚定在**被点条目**右侧展开（而非整级菜单原锚点重弹），避免
-/// 「闪没了又出现」的跳变（audit #22）。
-Future<void> _openSidebarMenu(
-  BuildContext context,
-  List<_MenuEntry> items, {
-  RelativeRect? anchorRect,
-}) async {
-  final colors = Theme.of(context).colorScheme;
-  final rect = anchorRect ?? zzAnchorMenuRect(context, gap: 2);
-  final picked = await showMenu<_MenuEntry>(
-    context: context,
-    position: rect,
-    constraints: const BoxConstraints(minWidth: 160, maxWidth: 240),
-    menuPadding: const EdgeInsets.symmetric(vertical: 4),
-    items: [
-      for (final item in items)
-        PopupMenuItem<_MenuEntry>(
-          value: item,
-          height: 34,
-          child: Row(
-            children: [
-              Icon(
-                item.icon,
-                size: 15,
-                color: _isDangerMenuLabel(item.label)
-                    ? colors.error
-                    : colors.onSurfaceVariant,
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  item.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _isDangerMenuLabel(item.label)
-                      ? TextStyle(color: colors.error)
-                      : null,
-                ),
-              ),
-              if (item.submenu != null)
-                Icon(
-                  Icons.chevron_right,
-                  size: 15,
-                  color: colors.onSurfaceVariant,
-                ),
-            ],
-          ),
-        ),
-    ],
-  );
-  if (picked == null || !context.mounted) return;
-  final sub = picked.submenu;
-  if (sub == null) {
-    picked.action?.call();
-    return;
-  }
-  final chosen = await showMenu<String>(
-    context: context,
-    position: rect,
-    constraints: const BoxConstraints(minWidth: 140, maxWidth: 220),
-    menuPadding: const EdgeInsets.symmetric(vertical: 4),
-    items: [
-      for (final s in sub)
-        PopupMenuItem<String>(
-          key: ValueKey('move-vol-${s.label}'),
-          value: s.label,
-          height: 32,
-          child: Row(
-            children: [
-              const Icon(Icons.menu_book_outlined, size: 15),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  s.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-        ),
-    ],
-  );
-  if (chosen == null) return;
-  for (final s in sub) {
-    if (s.label == chosen) s.action();
-  }
-}
-
-bool _isDangerMenuLabel(String label) => label == '删除' || label == '删除卷';
-
-/// 行尾 ⋮ 菜单：支持普通动作与二级子菜单。
+/// 行尾 ⋮ 菜单：支持普通动作与二级子菜单（子菜单同锚点二次弹出）。
 class _RowMenu extends StatelessWidget {
   const _RowMenu({required this.visible, required this.items});
 
   final bool visible;
   final List<_MenuEntry> items;
 
-  Future<void> _open(BuildContext context) {
-    return _openSidebarMenu(context, items);
+  bool _isDanger(String label) => label == '删除' || label == '删除卷';
+
+  Future<void> _open(BuildContext context) async {
+    final colors = Theme.of(context).colorScheme;
+    final anchorRect = zzAnchorMenuRect(context, gap: 2);
+    final picked = await showMenu<_MenuEntry>(
+      context: context,
+      position: anchorRect,
+      constraints: const BoxConstraints(minWidth: 160, maxWidth: 240),
+      menuPadding: const EdgeInsets.symmetric(vertical: 4),
+      items: [
+        for (final item in items)
+          PopupMenuItem<_MenuEntry>(
+            value: item,
+            height: 34,
+            child: Row(
+              children: [
+                Icon(
+                  item.icon,
+                  size: 15,
+                  color: _isDanger(item.label)
+                      ? colors.error
+                      : colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _isDanger(item.label)
+                        ? TextStyle(color: colors.error)
+                        : null,
+                  ),
+                ),
+                if (item.submenu != null)
+                  Icon(
+                    Icons.chevron_right,
+                    size: 15,
+                    color: colors.onSurfaceVariant,
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (picked == null) return;
+    if (!context.mounted) return;
+    final sub = picked.submenu;
+    if (sub == null) {
+      picked.action?.call();
+      return;
+    }
+    // 二级菜单：同锚点弹出卷列表。
+    final chosen = await showMenu<String>(
+      context: context,
+      position: anchorRect,
+      constraints: const BoxConstraints(minWidth: 140, maxWidth: 220),
+      menuPadding: const EdgeInsets.symmetric(vertical: 4),
+      items: [
+        for (final s in sub)
+          PopupMenuItem<String>(
+            key: ValueKey('move-vol-${s.label}'),
+            value: s.label,
+            height: 32,
+            child: Row(
+              children: [
+                const Icon(Icons.menu_book_outlined, size: 15),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    s.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (chosen == null) return;
+    for (final s in sub) {
+      if (s.label == chosen) s.action();
+    }
   }
 
   @override

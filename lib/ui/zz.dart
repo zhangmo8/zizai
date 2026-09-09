@@ -5,7 +5,8 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show KeyDownEvent, LogicalKeyboardKey;
 
 import '../app.dart' show appColorsOf;
 
@@ -89,8 +90,6 @@ class ZzSelect<T> extends StatelessWidget {
 // ── 开关 ─────────────────────────────────────────────────────
 
 /// 小型 toggle（30×18）：off 灰 / on accent，120ms 位移动画。
-/// hover/pressed 两态（design.md §5.4）：在轨道原色上加深（hover 黑 12%、
-/// pressed 黑 26%，与 ZzButton.primary 同一处理）。
 class ZzSwitch extends StatelessWidget {
   const ZzSwitch({super.key, required this.value, required this.onChanged});
 
@@ -100,24 +99,21 @@ class ZzSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return ZzPressable(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () => onChanged(!value),
-      builder: (context, hover, pressed) {
-        final trackColor = value
-            ? colors.primary
-            : colors.onSurface.withValues(alpha: 0.22);
-        return AnimatedContainer(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
           curve: Curves.easeOut,
           width: 30,
           height: 18,
           padding: const EdgeInsets.all(2),
           decoration: BoxDecoration(
-            color: pressed
-                ? Color.alphaBlend(Colors.black26, trackColor)
-                : hover
-                ? Color.alphaBlend(Colors.black12, trackColor)
-                : trackColor,
+            color: value
+                ? colors.primary
+                : colors.onSurface.withValues(alpha: 0.22),
             borderRadius: BorderRadius.circular(9),
           ),
           child: AnimatedAlign(
@@ -133,8 +129,8 @@ class ZzSwitch extends StatelessWidget {
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -150,7 +146,6 @@ class ZzSlider extends StatelessWidget {
     required this.max,
     this.divisions,
     required this.onChanged,
-    this.onChangeEnd,
   });
 
   final double value;
@@ -158,10 +153,6 @@ class ZzSlider extends StatelessWidget {
   final double max;
   final int? divisions;
   final ValueChanged<double> onChanged;
-
-  /// 松手回调：连续拖动场景用它把最终值一次性落盘（onChanged 只做内存
-  /// 预览，避免每 tick 全量写 settings 表），如设置页字号/行距滑杆。
-  final ValueChanged<double>? onChangeEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -187,7 +178,6 @@ class ZzSlider extends StatelessWidget {
         max: max,
         divisions: divisions,
         onChanged: onChanged,
-        onChangeEnd: onChangeEnd,
       ),
     );
   }
@@ -439,7 +429,10 @@ class ZzTextField extends StatelessWidget {
         filled: true,
         fillColor: appColors.callout,
         hintText: resolvedHint,
-        hintStyle: TextStyle(fontSize: fontSize, color: appColors.textTertiary),
+        hintStyle: TextStyle(
+          fontSize: fontSize,
+          color: appColors.textTertiary,
+        ),
         contentPadding:
             contentPadding ?? const EdgeInsets.symmetric(horizontal: 8),
         suffix: suffix,
@@ -521,112 +514,35 @@ Future<bool> zzConfirm(
 
 // ── Toast ────────────────────────────────────────────────────
 
-/// 当前展示中的 toast（entry + state key，替换/到点时触发其退场动画）。
-(OverlayEntry, GlobalKey<_ZzToastViewState>)? _activeToast;
+OverlayEntry? _activeToast;
 
-/// 底部居中 toast：深底白字，2.5s 自动消失，入场/退场各 150ms 渐隐渐显
-/// （异步操作结果反馈）。基于 Overlay，不依赖 Scaffold（桌面壳层无 Scaffold）。
-///
-/// 单例不堆叠：连续操作时旧 toast 先走 150ms 淡出退场、结束后再挂新的，
-/// 避免旧 toast 被瞬移顶掉。
+/// 底部居中 toast：深底白字，2.5s 自动消失（异步操作结果反馈）。
+/// 基于 Overlay，不依赖 Scaffold（桌面壳层无 Scaffold）。
 void showZzToast(BuildContext context, String message, {bool error = false}) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
-
-  void mount() {
-    if (!overlay.mounted) return;
-    final key = GlobalKey<_ZzToastViewState>();
-    late final OverlayEntry entry;
-    entry = OverlayEntry(
-      builder: (_) => _ZzToastView(
-        key: key,
-        message: message,
-        error: error,
-        // 退场动画结束（onEnd 不在 build 期）后摘除浮层。
-        onExited: () {
-          if (entry.mounted) entry.remove();
-        },
-      ),
-    );
-    _activeToast = (entry, key);
-    overlay.insert(entry);
-    Future<void>.delayed(const Duration(milliseconds: 2500), () {
-      final active = _activeToast;
-      if (active != null && identical(active.$1, entry)) {
-        _activeToast = null;
-        active.$2.currentState?.beginExit();
-      }
-    });
-  }
-
-  final old = _activeToast;
-  if (old != null && old.$1.mounted) {
-    // 替换：先让旧 toast 淡出（150ms），退场完成后再挂新的（单例不堆叠）。
-    _activeToast = null;
-    old.$2.currentState?.beginExit();
-    Future<void>.delayed(const Duration(milliseconds: 150), mount);
-  } else {
-    mount();
-  }
-}
-
-/// toast 浮层视图：入场 150ms（上移 8px + 渐显），退场 150ms（下移 + 渐隐）。
-class _ZzToastView extends StatefulWidget {
-  const _ZzToastView({
-    super.key,
-    required this.message,
-    required this.error,
-    required this.onExited,
-  });
-
-  final String message;
-  final bool error;
-  final VoidCallback onExited;
-
-  @override
-  State<_ZzToastView> createState() => _ZzToastViewState();
-}
-
-class _ZzToastViewState extends State<_ZzToastView> {
-  /// 首帧后置 true 触发入场动画。
-  bool _shown = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _shown = true);
-    });
-  }
-
-  /// 开始退场（150ms 淡出）；可重复调用（幂等）。
-  void beginExit() {
-    if (mounted && _shown) setState(() => _shown = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Positioned(
-      bottom: 56,
-      left: 0,
-      right: 0,
-      child: IgnorePointer(
-        child: Center(
-          child: AnimatedOpacity(
-            opacity: _shown ? 1 : 0,
-            duration: const Duration(milliseconds: 150),
-            curve: Curves.easeOut,
-            // 渐隐动画结束时回调摘除浮层；入场结束时也会触发 onEnd，
-            // 以 !_shown 区分（此时不动浮层）。
-            onEnd: () {
-              if (!_shown) widget.onExited();
-            },
-            child: AnimatedSlide(
-              // 0.25 ≈ 单行 toast 高度的 8px 上浮量（与旧入场动效一致）。
-              offset: _shown ? Offset.zero : const Offset(0, 0.25),
+  _activeToast?.remove();
+  late final OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (context) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return Positioned(
+        bottom: 56,
+        left: 0,
+        right: 0,
+        child: IgnorePointer(
+          child: Center(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
               duration: const Duration(milliseconds: 150),
               curve: Curves.easeOut,
+              builder: (context, t, child) => Opacity(
+                opacity: t,
+                child: Transform.translate(
+                  offset: Offset(0, (1 - t) * 8),
+                  child: child,
+                ),
+              ),
               child: Container(
                 constraints: const BoxConstraints(maxWidth: 560),
                 padding: const EdgeInsets.symmetric(
@@ -649,7 +565,7 @@ class _ZzToastViewState extends State<_ZzToastView> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (widget.error) ...[
+                    if (error) ...[
                       const Icon(
                         Icons.error_outline,
                         size: 15,
@@ -659,7 +575,7 @@ class _ZzToastViewState extends State<_ZzToastView> {
                     ],
                     Flexible(
                       child: Text(
-                        widget.message,
+                        message,
                         // 长文案（路径/版本串等）截断显示，避免 Text 溢出标记。
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
@@ -676,9 +592,17 @@ class _ZzToastViewState extends State<_ZzToastView> {
             ),
           ),
         ),
-      ),
-    );
-  }
+      );
+    },
+  );
+  _activeToast = entry;
+  overlay.insert(entry);
+  Future<void>.delayed(const Duration(milliseconds: 2500), () {
+    if (_activeToast == entry) {
+      _activeToast = null;
+      entry.remove();
+    }
+  });
 }
 
 // ── 图标按钮 ─────────────────────────────────────────────────
@@ -715,63 +639,82 @@ class ZzIconButton extends StatefulWidget {
 }
 
 class _ZzIconButtonState extends State<ZzIconButton> {
+  bool _hover = false;
+  bool _pressed = false;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return Tooltip(
       message: widget.tooltip,
-      // hover/pressed 两态收敛到 ZzPressable（§5.4 通则的参考实现）。
-      child: ZzPressable(
-        onTap: widget.onPressed,
-        builder: (context, hover, pressed) => AnimatedContainer(
-          duration: const Duration(milliseconds: 100),
-          width: 28,
-          height: 28,
-          decoration: BoxDecoration(
-            color: pressed
-                ? appColors.rowSelected
-                : hover
-                ? appColors.surfaceHover
-                : widget.active
-                ? appColors.rowSelected
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Stack(
-            // 非 Positioned 的 Icon 需居中：ec6ce37 加角标引入 Stack 后曾
-            // 遗漏 alignment，默认 topStart 使 icon 贴左上角（回归）。
-            alignment: Alignment.center,
-            clipBehavior: Clip.none,
-            children: [
-              Icon(
-                widget.icon,
-                size: widget.size,
-                color: widget.onPressed == null
-                    ? appColors.textTertiary
-                    : widget.active || hover
-                    ? colors.onSurface
-                    : colors.onSurfaceVariant,
-              ),
-              if (widget.badge)
-                Positioned(
-                  top: -2,
-                  right: -2,
-                  child: Container(
-                    key: const ValueKey('zz-icon-badge'),
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: colors.primary,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: appColors.surfaceRaised,
-                        width: 1,
+      child: MouseRegion(
+        cursor: widget.onPressed != null
+            ? SystemMouseCursors.click
+            : MouseCursor.defer,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: widget.onPressed == null
+              ? null
+              : (_) => setState(() => _pressed = true),
+          onTapUp: widget.onPressed == null
+              ? null
+              : (_) => setState(() => _pressed = false),
+          onTapCancel: widget.onPressed == null
+              ? null
+              : () => setState(() => _pressed = false),
+          onTap: widget.onPressed,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 100),
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: _pressed
+                  ? appColors.rowSelected
+                  : _hover
+                  ? appColors.surfaceHover
+                  : widget.active
+                  ? appColors.rowSelected
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Stack(
+              // 非 Positioned 的 Icon 需居中：ec6ce37 加角标引入 Stack 后曾
+              // 遗漏 alignment，默认 topStart 使 icon 贴左上角（回归）。
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  widget.icon,
+                  size: widget.size,
+                  color: widget.onPressed == null
+                      ? appColors.textTertiary
+                      : widget.active || _hover
+                      ? colors.onSurface
+                      : colors.onSurfaceVariant,
+                ),
+                if (widget.badge)
+                  Positioned(
+                    top: -2,
+                    right: -2,
+                    child: Container(
+                      key: const ValueKey('zz-icon-badge'),
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: colors.primary,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: appColors.surfaceRaised,
+                          width: 1,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -786,7 +729,8 @@ class _ZzIconButtonState extends State<ZzIconButton> {
 /// 公式多处手抄后间距漂移。
 RelativeRect zzAnchorMenuRect(BuildContext context, {double gap = 4}) {
   final box = context.findRenderObject()! as RenderBox;
-  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+  final overlay =
+      Overlay.of(context).context.findRenderObject()! as RenderBox;
   final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
   return RelativeRect.fromLTRB(
     origin.dx,
@@ -838,9 +782,7 @@ class EscapeFocus extends StatelessWidget {
 
 // ── 内部：hover 反馈容器 ─────────────────────────────────────
 
-/// hover/pressed 两态背景容器（ZzSelect 触发器等）。
-/// 由通用 [ZzPressable] 承载状态，pressed 底色用 rowSelected（bg-active 级）。
-class _HoverBox extends StatelessWidget {
+class _HoverBox extends StatefulWidget {
   const _HoverBox({
     required this.child,
     required this.onTap,
@@ -854,79 +796,31 @@ class _HoverBox extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
 
   @override
+  State<_HoverBox> createState() => _HoverBoxState();
+}
+
+class _HoverBoxState extends State<_HoverBox> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
     final appColors = appColorsOf(context);
-    return ZzPressable(
-      onTap: onTap,
-      builder: (context, hover, pressed) => AnimatedContainer(
-        duration: const Duration(milliseconds: 100),
-        padding: padding,
-        decoration: BoxDecoration(
-          color: pressed
-              ? appColors.rowSelected
-              : hover
-              ? appColors.surfaceHover
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(borderRadius),
-        ),
-        child: child,
-      ),
-    );
-  }
-}
-
-// ── 通用：hover/pressed 两态容器 ─────────────────────────────
-
-/// 可点自绘控件的 hover/pressed 两态容器（design.md §5.4：可点元素必须有
-/// hover / pressed 两态背景反馈）。
-///
-/// 全局主题 NoSplash + transparent 高亮（app.dart），InkWell 无可视按压
-/// 反馈，自绘控件统一用它包一层：MouseRegion 管 hover、GestureDetector 管
-/// pressed，[builder] 按状态绘制底色与容器（惯例 hover = surfaceHover、
-/// pressed = rowSelected 即 bg-active 级；accent 底控件用 alphaBlend 加深）。
-/// 100-150ms ease-out 过渡由调用方自己的 AnimatedContainer 承担。
-/// 侧边栏行等其它模块可复用（无需侵入本文件的控件）。
-class ZzPressable extends StatefulWidget {
-  const ZzPressable({
-    super.key,
-    required this.builder,
-    this.onTap,
-    this.cursor = SystemMouseCursors.click,
-    this.behavior = HitTestBehavior.opaque,
-  });
-
-  /// [hover] / [pressed] 为当前两态；底色与容器外观由调用方绘制。
-  final Widget Function(BuildContext context, bool hover, bool pressed) builder;
-
-  /// 点击回调；null = 禁用态：不响应点击、无按压反馈、光标回落。
-  final VoidCallback? onTap;
-
-  final MouseCursor cursor;
-  final HitTestBehavior behavior;
-
-  @override
-  State<ZzPressable> createState() => _ZzPressableState();
-}
-
-class _ZzPressableState extends State<ZzPressable> {
-  bool _hover = false;
-  bool _pressed = false;
-
-  bool get _enabled => widget.onTap != null;
-
-  @override
-  Widget build(BuildContext context) {
     return MouseRegion(
-      cursor: _enabled ? widget.cursor : MouseCursor.defer,
+      cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
-        behavior: widget.behavior,
-        onTapDown: _enabled ? (_) => setState(() => _pressed = true) : null,
-        onTapUp: _enabled ? (_) => setState(() => _pressed = false) : null,
-        onTapCancel: _enabled ? () => setState(() => _pressed = false) : null,
+        behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: widget.builder(context, _hover, _pressed),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 100),
+          padding: widget.padding,
+          decoration: BoxDecoration(
+            color: _hover ? appColors.surfaceHover : Colors.transparent,
+            borderRadius: BorderRadius.circular(widget.borderRadius),
+          ),
+          child: widget.child,
+        ),
       ),
     );
   }
