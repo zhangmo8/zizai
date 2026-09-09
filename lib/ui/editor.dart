@@ -16,7 +16,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart' as q;
 // flutter_quill 未公开导出 QuillControllerConfig/QuillClipboardConfig，
@@ -3416,27 +3415,14 @@ class _FocusDimStack extends StatefulWidget {
   State<_FocusDimStack> createState() => _FocusDimStackState();
 }
 
-class _FocusDimStackState extends State<_FocusDimStack>
-    with SingleTickerProviderStateMixin {
+class _FocusDimStackState extends State<_FocusDimStack> {
   StreamSubscription<q.DocChange>? _docSub;
 
   /// 文档变更流 → Listenable 桥（controller/scroll 之外的重绘源）。
   final _DocChangeRelay _docRelay = _DocChangeRelay();
 
-  /// 亮区跟随状态（跨 painter 重建共享，父级 rebuild 不打断跟随）。
+  /// 亮区插值状态（跨 painter 重建共享，父级 rebuild 不打断跟随）。
   final _DimSmoothState _smooth = _DimSmoothState();
-
-  /// 跟随动画：目标边界变化时启动，逐帧向目标收敛（ease-out），
-  /// 收敛到位（<0.5px）后吸附并停表。painter 只画 [_smooth] 当前值，
-  /// 插值全部在这里做——避免「无事件驱动时插值冻结在中途」的错位。
-  late final Ticker _ticker = createTicker(_onTick);
-  Duration? _lastTick;
-
-  /// ticker 每帧的重绘信号（painter repaint 源之一）。
-  final _DocChangeRelay _tickRelay = _DocChangeRelay();
-
-  /// 亮区向新边界收敛的时间窗（ease-out，iA Writer 式柔和跟随）。
-  static const int _easeWindowMs = 120;
 
   @override
   void initState() {
@@ -3449,53 +3435,9 @@ class _FocusDimStackState extends State<_FocusDimStack>
 
   @override
   void dispose() {
-    _ticker.dispose();
     _docSub?.cancel();
     _docRelay.dispose();
-    _tickRelay.dispose();
     super.dispose();
-  }
-
-  /// painter 发现目标边界与当前值有偏差 → 启动跟随（幂等）。
-  void _ensureTicker() {
-    if (_ticker.isActive) return;
-    _lastTick = null;
-    _ticker.start();
-  }
-
-  void _stopTicker() {
-    if (_ticker.isActive) _ticker.stop();
-    _lastTick = null;
-  }
-
-  void _onTick(Duration elapsed) {
-    final s = _smooth;
-    final tTop = s.targetTop;
-    final tBottom = s.targetBottom;
-    if (tTop == null || tBottom == null || s.top == null || s.bottom == null) {
-      _stopTicker();
-      return;
-    }
-    final dtMs = _lastTick == null
-        ? 16
-        : (elapsed - _lastTick!).inMilliseconds.clamp(1, 100);
-    _lastTick = elapsed;
-    // 帧间隔归一到收敛窗做 ease-out：帧率无关，静止后精确收敛。
-    final k = Curves.easeOut.transform(
-      (dtMs / _easeWindowMs).clamp(0.0, 1.0),
-    );
-    var top = s.top! + (tTop - s.top!) * k;
-    var bottom = s.bottom! + (tBottom - s.bottom!) * k;
-    var settled = false;
-    if ((tTop - top).abs() < 0.5 && (tBottom - bottom).abs() < 0.5) {
-      top = tTop;
-      bottom = tBottom;
-      settled = true;
-    }
-    s.top = top;
-    s.bottom = bottom;
-    _tickRelay.notify(); // 驱动 painter 本帧重绘
-    if (settled) _stopTicker();
   }
 
   @override
@@ -3513,13 +3455,10 @@ class _FocusDimStackState extends State<_FocusDimStack>
                 stackKey: widget.stackKey,
                 dimColor: widget.dimColor,
                 smooth: _smooth,
-                onTargetMoved: _ensureTicker,
-                onNoTarget: _stopTicker,
                 repaint: Listenable.merge([
                   widget.controller,
                   widget.scrollController,
                   _docRelay,
-                  _tickRelay,
                 ]),
               ),
             ),
@@ -3535,13 +3474,11 @@ class _DocChangeRelay extends ChangeNotifier {
   void notify() => notifyListeners();
 }
 
-/// 亮区跟随状态：当前绘制边界 + 目标边界（跨 painter 重建共享）。
-/// 插值由 [_FocusDimStackState] 的 ticker 驱动，painter 只读当前值。
+/// 亮区插值状态：当前平滑边界 + 上次绘制时刻（跨 painter 重建共享）。
 class _DimSmoothState {
   double? top;
   double? bottom;
-  double? targetTop;
-  double? targetBottom;
+  DateTime? lastPaint;
 }
 
 class _FocusDimPainter extends CustomPainter {
@@ -3551,8 +3488,6 @@ class _FocusDimPainter extends CustomPainter {
     required this.stackKey,
     required this.dimColor,
     required this.smooth,
-    required this.onTargetMoved,
-    required this.onNoTarget,
     required Listenable repaint,
   }) : super(repaint: repaint);
 
@@ -3562,42 +3497,46 @@ class _FocusDimPainter extends CustomPainter {
   final Color dimColor;
   final _DimSmoothState smooth;
 
-  /// 目标边界与当前值有偏差时回调（宿主启动跟随动画，幂等）。
-  final VoidCallback onTargetMoved;
-
-  /// 无可绘制亮区时回调（宿主停表并复位）。
-  final VoidCallback onNoTarget;
+  /// 亮区向新边界收敛的时间窗（ease-out，iA Writer 式柔和跟随）。
+  static const int _easeWindowMs = 120;
 
   @override
   void paint(Canvas canvas, Size size) {
     final range = _highlightRange(size);
-    final s = smooth;
+    final now = DateTime.now();
     if (range == null) {
-      // 无可绘制亮区（无文档/选区无效）：复位状态，下次出现直接就位。
-      s.top = null;
-      s.bottom = null;
-      s.targetTop = null;
-      s.targetBottom = null;
-      onNoTarget();
+      // 无可绘制亮区（无文档/选区无效）：复位插值状态，下次出现直接就位。
+      smooth.top = null;
+      smooth.bottom = null;
+      smooth.lastPaint = null;
       return;
     }
-    final (targetTop, targetBottom) = range;
-    if (s.top == null || s.bottom == null) {
-      // 首次出现：直接就位，不做入场动画。
-      s.top = targetTop;
-      s.bottom = targetBottom;
-    }
-    s.targetTop = targetTop;
-    s.targetBottom = targetBottom;
-    // 有偏差 → 宿主 ticker 逐帧收敛（静止后也会精确收敛到位）。
-    if ((targetTop - s.top!).abs() > 0.5 ||
-        (targetBottom - s.bottom!).abs() > 0.5) {
-      onTargetMoved();
-    }
     final paint = Paint()..color = dimColor;
-    final topRect = Rect.fromLTRB(0, 0, size.width, s.top!);
+    final (targetTop, targetBottom) = range;
+    double top;
+    double bottom;
+    final lastPaint = smooth.lastPaint;
+    if (smooth.top == null ||
+        smooth.bottom == null ||
+        lastPaint == null ||
+        now.difference(lastPaint).inMilliseconds >= _easeWindowMs) {
+      // 首次出现或绘制间隔超过收敛窗：直接就位，不产生跨帧拖影。
+      top = targetTop;
+      bottom = targetBottom;
+    } else {
+      // 帧间隔归一到收敛窗做 ease-out 插值：滚动/光标跳行时亮区柔和跟随，
+      // 帧率无关（长间隔一步到位），静止若干帧后精确收敛到目标边界。
+      final t = now.difference(lastPaint).inMilliseconds / _easeWindowMs;
+      final k = Curves.easeOut.transform(t.clamp(0.0, 1.0));
+      top = smooth.top! + (targetTop - smooth.top!) * k;
+      bottom = smooth.bottom! + (targetBottom - smooth.bottom!) * k;
+    }
+    smooth.top = top;
+    smooth.bottom = bottom;
+    smooth.lastPaint = now;
+    final topRect = Rect.fromLTRB(0, 0, size.width, top);
     if (topRect.height > 0) canvas.drawRect(topRect, paint);
-    final bottomRect = Rect.fromLTRB(0, s.bottom!, size.width, size.height);
+    final bottomRect = Rect.fromLTRB(0, bottom, size.width, size.height);
     if (bottomRect.height > 0) canvas.drawRect(bottomRect, paint);
   }
 
