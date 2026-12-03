@@ -1,7 +1,8 @@
 /// App 装配：MaterialApp、路由、主题选择。
 ///
-/// 视觉方向（2026-08 起）：Notion-inspired design system —— 纸张感页面、
-/// 低对比侧栏、克制 hover/selected 状态、内容优先的排版。
+/// 视觉方向（2026-12 起）：Incipit / Cosmofi-inspired design system —— 暖中性
+/// 材质、六组低饱和强调色、alpha 墨状态、低对比 hairline、纸张感页面。
+/// 色板与 token 见 `ui/theme/incipit_palette.dart` 与根目录 design.md。
 library;
 
 import 'package:flutter/material.dart';
@@ -16,42 +17,8 @@ import 'state/mcp_controller.dart';
 import 'state/settings_controller.dart';
 import 'ui/library_home.dart';
 import 'ui/shell.dart';
+import 'ui/theme/incipit_palette.dart';
 import 'ui/zz.dart' show showZzToast;
-
-/// Design Tokens（单源；UI 层尽量从 Theme / AppColors 获取，避免硬编码）。
-abstract final class AppTokens {
-  // Notion light
-  static const lightPage = Color(0xFFFFFFFF);
-  static const lightSidebar = Color(0xFFF7F7F5);
-  static const lightSurface = Color(0xFFFFFFFF);
-  static const lightSurfaceRaised = Color(0xFFFFFFFF);
-  static const lightRowHover = Color(0x0A000000);
-  static const lightRowSelected = Color(0x0F000000);
-  static const lightTextPrimary = Color(0xFF37352F);
-  static const lightTextSecondary = Color(0xFF787774);
-  static const lightTextTertiary = Color(0xFF9B9A97);
-  static const lightHairline = Color(0x1737352F);
-  static const lightAccent = Color(0xFF2383E2);
-  static const lightSuccess = Color(0xFF448361);
-  static const lightDanger = Color(0xFFE03E3E);
-  static const lightCallout = Color(0xFFF7F6F3);
-
-  // Notion dark
-  static const darkPage = Color(0xFF191919);
-  static const darkSidebar = Color(0xFF202020);
-  static const darkSurface = Color(0xFF252525);
-  static const darkSurfaceRaised = Color(0xFF2B2B2B);
-  static const darkRowHover = Color(0x0EFFFFFF);
-  static const darkRowSelected = Color(0x16FFFFFF);
-  static const darkTextPrimary = Color(0xDEFFFFFF);
-  static const darkTextSecondary = Color(0xFFA3A29E);
-  static const darkTextTertiary = Color(0xFF787774);
-  static const darkHairline = Color(0x18FFFFFF);
-  static const darkAccent = Color(0xFF529CCA);
-  static const darkSuccess = Color(0xFF6BAA7F);
-  static const darkDanger = Color(0xFFFF7369);
-  static const darkCallout = Color(0xFF242424);
-}
 
 /// 应用门控：有当前笔记本 → 单书工作区 Shell；否则 → 笔记本管理层 LibraryHome。
 ///
@@ -151,10 +118,11 @@ class _AppGateState extends State<_AppGate> {
   }
 }
 
-/// 超出 ColorScheme 承载范围的 token（单源 AppTokens，经 ThemeExtension 下发）。
+/// 超出 ColorScheme 承载范围的 token（经 ThemeExtension 下发）。
 @immutable
 class AppColors extends ThemeExtension<AppColors> {
   const AppColors({
+    required this.page,
     required this.sidebar,
     required this.surfaceHover,
     required this.rowSelected,
@@ -164,16 +132,30 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.success,
   });
 
+  /// 纸张：编辑器、书架卡片、设置分组的底（比外壳 background 亮一档）。
+  final Color page;
+
+  /// 外壳：侧栏与书架/设置页的底。
   final Color sidebar;
+
+  /// hover：文字墨 8% 叠加。
   final Color surfaceHover;
+
+  /// 按下/选中：文字墨 12% 叠加。
   final Color rowSelected;
+
+  /// 浮层：菜单、弹窗、卡片。
   final Color surfaceRaised;
+
+  /// 内嵌：输入框、预览块。
   final Color callout;
+
   final Color textTertiary;
   final Color success;
 
   @override
   AppColors copyWith({
+    Color? page,
     Color? sidebar,
     Color? surfaceHover,
     Color? rowSelected,
@@ -182,6 +164,7 @@ class AppColors extends ThemeExtension<AppColors> {
     Color? textTertiary,
     Color? success,
   }) => AppColors(
+    page: page ?? this.page,
     sidebar: sidebar ?? this.sidebar,
     surfaceHover: surfaceHover ?? this.surfaceHover,
     rowSelected: rowSelected ?? this.rowSelected,
@@ -195,6 +178,7 @@ class AppColors extends ThemeExtension<AppColors> {
   AppColors lerp(AppColors? other, double t) {
     if (other == null) return this;
     return AppColors(
+      page: Color.lerp(page, other.page, t)!,
       sidebar: Color.lerp(sidebar, other.sidebar, t)!,
       surfaceHover: Color.lerp(surfaceHover, other.surfaceHover, t)!,
       rowSelected: Color.lerp(rowSelected, other.rowSelected, t)!,
@@ -206,142 +190,111 @@ class AppColors extends ThemeExtension<AppColors> {
   }
 }
 
+final AppColors _fallbackAppColors = _appColorsOf(daybreakPalette);
+
+AppColors _appColorsOf(IncipitPalette p) => AppColors(
+  page: p.page,
+  sidebar: p.background,
+  surfaceHover: p.ink(0.08),
+  rowSelected: p.ink(0.12),
+  surfaceRaised: p.elevated,
+  callout: p.inset,
+  textTertiary: p.textMuted,
+  success: p.success,
+);
+
 AppColors appColorsOf(BuildContext context) =>
-    Theme.of(context).extension<AppColors>() ??
-    const AppColors(
-      sidebar: AppTokens.lightSidebar,
-      surfaceHover: AppTokens.lightRowHover,
-      rowSelected: AppTokens.lightRowSelected,
-      surfaceRaised: AppTokens.lightSurfaceRaised,
-      callout: AppTokens.lightCallout,
-      textTertiary: AppTokens.lightTextTertiary,
-      success: AppTokens.lightSuccess,
-    );
+    Theme.of(context).extension<AppColors>() ?? _fallbackAppColors;
 
 abstract final class AppTheme {
-  static ThemeData light() => _build(
-    brightness: Brightness.light,
-    page: AppTokens.lightPage,
-    sidebar: AppTokens.lightSidebar,
-    surface: AppTokens.lightSurface,
-    surfaceRaised: AppTokens.lightSurfaceRaised,
-    surfaceHover: AppTokens.lightRowHover,
-    rowSelected: AppTokens.lightRowSelected,
-    textPrimary: AppTokens.lightTextPrimary,
-    textSecondary: AppTokens.lightTextSecondary,
-    textTertiary: AppTokens.lightTextTertiary,
-    hairline: AppTokens.lightHairline,
-    accent: AppTokens.lightAccent,
-    success: AppTokens.lightSuccess,
-    danger: AppTokens.lightDanger,
-    callout: AppTokens.lightCallout,
-  );
+  static ThemeData light({AccentFamily accent = AccentFamily.halo}) =>
+      _build(daybreakPalette, accent);
 
-  static ThemeData dark() => _build(
-    brightness: Brightness.dark,
-    page: AppTokens.darkPage,
-    sidebar: AppTokens.darkSidebar,
-    surface: AppTokens.darkSurface,
-    surfaceRaised: AppTokens.darkSurfaceRaised,
-    surfaceHover: AppTokens.darkRowHover,
-    rowSelected: AppTokens.darkRowSelected,
-    textPrimary: AppTokens.darkTextPrimary,
-    textSecondary: AppTokens.darkTextSecondary,
-    textTertiary: AppTokens.darkTextTertiary,
-    hairline: AppTokens.darkHairline,
-    accent: AppTokens.darkAccent,
-    success: AppTokens.darkSuccess,
-    danger: AppTokens.darkDanger,
-    callout: AppTokens.darkCallout,
-  );
+  static ThemeData dark({AccentFamily accent = AccentFamily.halo}) =>
+      _build(starfieldPalette, accent);
 
-  static ThemeData _build({
-    required Brightness brightness,
-    required Color page,
-    required Color sidebar,
-    required Color surface,
-    required Color surfaceRaised,
-    required Color surfaceHover,
-    required Color rowSelected,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color textTertiary,
-    required Color hairline,
-    required Color accent,
-    required Color success,
-    required Color danger,
-    required Color callout,
-  }) {
+  static ThemeData _build(IncipitPalette p, AccentFamily accent) {
+    final family = p.family(accent);
+    final hover = p.ink(0.08);
+    final pressed = p.ink(0.12);
+    final selectedInk = family.surface;
+
     final scheme = ColorScheme(
-      brightness: brightness,
-      primary: accent,
-      onPrimary: brightness == Brightness.dark
-          ? AppTokens.darkPage
-          : Colors.white,
-      secondary: accent,
-      onSecondary: brightness == Brightness.dark
-          ? AppTokens.darkPage
-          : Colors.white,
-      error: danger,
-      onError: Colors.white,
-      surface: surface,
-      onSurface: textPrimary,
-      onSurfaceVariant: textSecondary,
-      outline: hairline,
-      outlineVariant: hairline,
-      surfaceContainerHighest: surfaceHover,
+      brightness: p.dark ? Brightness.dark : Brightness.light,
+      primary: family.foreground,
+      onPrimary: p.background,
+      primaryContainer: family.surface,
+      onPrimaryContainer: family.foreground,
+      secondary: p.info,
+      onSecondary: p.background,
+      error: p.danger,
+      onError: p.page,
+      surface: p.page,
+      onSurface: p.textPrimary,
+      onSurfaceVariant: p.textMuted,
+      outline: p.borderDefault,
+      outlineVariant: p.borderSubtle,
+      surfaceContainerHighest: p.inset,
     );
     return ThemeData(
       useMaterial3: false,
       colorScheme: scheme,
-      scaffoldBackgroundColor: page,
-      canvasColor: surface,
-      cardColor: surfaceRaised,
-      dividerColor: hairline,
-      extensions: [
-        AppColors(
-          sidebar: sidebar,
-          surfaceHover: surfaceHover,
-          rowSelected: rowSelected,
-          surfaceRaised: surfaceRaised,
-          callout: callout,
-          textTertiary: textTertiary,
-          success: success,
-        ),
-      ],
+      scaffoldBackgroundColor: p.background,
+      canvasColor: p.page,
+      cardColor: p.page,
+      dividerColor: p.borderDefault,
+      extensions: [_appColorsOf(p)],
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.transparent,
-      hoverColor: surfaceHover,
-      // 文本选区：低饱和 accent（Notion 选区观感），光标同 accent。
+      hoverColor: hover,
+      focusColor: family.foreground.withValues(alpha: 0.12),
+      // 选区取强调色家族的浅底；光标用可读的 foreground。
       textSelectionTheme: TextSelectionThemeData(
-        cursorColor: accent,
-        selectionColor: accent.withValues(alpha: 0.28),
-        selectionHandleColor: accent,
+        cursorColor: family.foreground,
+        selectionColor: selectedInk,
+        selectionHandleColor: family.foreground,
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        thickness: const WidgetStatePropertyAll(6),
+        radius: const Radius.circular(3),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.any(
+                (s) => s == WidgetState.hovered || s == WidgetState.dragged,
+              )
+              ? p.ink(0.28)
+              : p.ink(0.16),
+        ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: surfaceRaised,
+        backgroundColor: p.elevated,
         surfaceTintColor: Colors.transparent,
+        elevation: 6,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: hairline),
+          side: BorderSide(color: p.borderDefault),
         ),
         titleTextStyle: TextStyle(
           fontSize: 15,
           fontWeight: FontWeight.w600,
-          color: textPrimary,
+          color: p.textPrimary,
         ),
-        contentTextStyle: TextStyle(fontSize: 13, color: textSecondary),
+        contentTextStyle: TextStyle(fontSize: 13, color: p.textMuted),
       ),
       fontFamily: null,
       textTheme: const TextTheme().apply(
-        bodyColor: textPrimary,
-        displayColor: textPrimary,
+        bodyColor: p.textPrimary,
+        displayColor: p.textPrimary,
       ),
-      iconTheme: IconThemeData(color: textSecondary, size: 18),
-      dividerTheme: DividerThemeData(color: hairline, thickness: 1, space: 1),
+      iconTheme: IconThemeData(color: p.textMuted, size: 18),
+      dividerTheme: DividerThemeData(
+        color: p.borderDefault,
+        thickness: 1,
+        space: 1,
+      ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: textSecondary,
+          foregroundColor: p.textMuted,
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           minimumSize: const Size(0, 30),
@@ -350,9 +303,9 @@ abstract final class AppTheme {
       ),
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
-          foregroundColor: textSecondary,
-          hoverColor: surfaceHover,
-          highlightColor: surfaceHover,
+          foregroundColor: p.textMuted,
+          hoverColor: hover,
+          highlightColor: pressed,
           minimumSize: const Size(28, 28),
           padding: const EdgeInsets.all(4),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
@@ -360,23 +313,30 @@ abstract final class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: brightness == Brightness.dark
-            ? surfaceRaised
-            : textPrimary,
-        contentTextStyle: TextStyle(
-          color: brightness == Brightness.dark ? textPrimary : Colors.white,
-          fontSize: 13,
+        backgroundColor: p.elevated,
+        elevation: 6,
+        contentTextStyle: TextStyle(color: p.textPrimary, fontSize: 13),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: p.borderDefault),
         ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: surfaceRaised,
-        elevation: 4,
-        textStyle: TextStyle(color: textPrimary, fontSize: 13),
+        color: p.elevated,
+        elevation: 6,
+        textStyle: TextStyle(color: p.textPrimary, fontSize: 13),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
-          side: BorderSide(color: hairline),
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: p.borderDefault),
         ),
+      ),
+      tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 600),
+        decoration: BoxDecoration(
+          color: p.textPrimary,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        textStyle: TextStyle(color: p.background, fontSize: 12),
       ),
     );
   }
@@ -421,11 +381,12 @@ class ZiZaiApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: settings,
       builder: (context, _) {
+        final accent = accentFromName(settings.settings.accent);
         return MaterialApp(
           title: '字在',
           debugShowCheckedModeBanner: false,
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
+          theme: AppTheme.light(accent: accent),
+          darkTheme: AppTheme.dark(accent: accent),
           themeMode: settings.themeMode,
           home: _AppGate(
             library: library,

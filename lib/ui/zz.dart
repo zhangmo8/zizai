@@ -525,7 +525,8 @@ void showZzToast(BuildContext context, String message, {bool error = false}) {
   late final OverlayEntry entry;
   entry = OverlayEntry(
     builder: (context) {
-      final dark = Theme.of(context).brightness == Brightness.dark;
+      final colors = Theme.of(context).colorScheme;
+      final appColors = appColorsOf(context);
       return Positioned(
         bottom: 56,
         left: 0,
@@ -550,14 +551,13 @@ void showZzToast(BuildContext context, String message, {bool error = false}) {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: dark
-                      ? const Color(0xFF3A3A38)
-                      : const Color(0xFF37352F),
-                  borderRadius: BorderRadius.circular(6),
+                  color: appColors.surfaceRaised,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: colors.outline),
                   boxShadow: const [
                     BoxShadow(
-                      color: Color(0x1A000000),
-                      blurRadius: 12,
+                      color: Color(0x14000000),
+                      blurRadius: 16,
                       offset: Offset(0, 4),
                     ),
                   ],
@@ -566,10 +566,10 @@ void showZzToast(BuildContext context, String message, {bool error = false}) {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (error) ...[
-                      const Icon(
+                      Icon(
                         Icons.error_outline,
                         size: 15,
-                        color: Color(0xFFFF7369),
+                        color: colors.error,
                       ),
                       const SizedBox(width: 7),
                     ],
@@ -579,9 +579,9 @@ void showZzToast(BuildContext context, String message, {bool error = false}) {
                         // 长文案（路径/版本串等）截断显示，避免 Text 溢出标记。
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13,
-                          color: Colors.white,
+                          color: colors.onSurface,
                           height: 1.4,
                         ),
                       ),

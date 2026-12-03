@@ -11,6 +11,7 @@ import 'package:zi_zai/core/models.dart';
 import 'package:zi_zai/state/library_controller.dart';
 import 'package:zi_zai/state/settings_controller.dart';
 import 'package:zi_zai/ui/settings_view.dart';
+import 'package:zi_zai/ui/theme/incipit_palette.dart';
 import 'package:zi_zai/ui/zz.dart';
 
 void main() {
@@ -123,6 +124,27 @@ void main() {
     // 持久化：重新加载
     await tester.runAsync(() => settings.load());
     expect(settings.settings.theme, 'dark');
+  });
+
+  testWidgets('强调色切换 → 即改即存并持久化', (tester) async {
+    final (library, settings) = (await tester.runAsync(() => makeApp()))!;
+    await pumpApp(tester, library, settings);
+    await openSettings(tester);
+
+    await tester.tap(find.byKey(const ValueKey('accent-remnant')));
+    await tester.pump();
+    await drain(tester);
+
+    expect(settings.settings.accent, 'remnant');
+    // 主题的 primary 随强调色家族切换。
+    final context = tester.element(find.byType(SettingsView));
+    expect(
+      Theme.of(context).colorScheme.primary,
+      AppTheme.light(accent: AccentFamily.remnant).colorScheme.primary,
+    );
+    // 持久化：重新加载
+    await tester.runAsync(() => settings.load());
+    expect(settings.settings.accent, 'remnant');
   });
 
   testWidgets('字号 Slider 拖动 → fontSize 更新 + 预览字号同步', (tester) async {

@@ -196,11 +196,22 @@ class ImportResult {
   final int docs;
 }
 
+/// 可选强调色家族（与 theme/incipit_palette.dart 的 AccentFamily 对应）。
+const kAccentNames = [
+  'halo',
+  'afterglow',
+  'remnant',
+  'unripe',
+  'life',
+  'regolith',
+];
+
 /// 设置（UI 可配置项）。settings 表为 KV，其余键（如同步配置）由调用方
 /// 直接经 `Db.getSetting/setSetting` 读写。
 class Settings {
   const Settings({
     this.theme = 'system',
+    this.accent = 'halo',
     this.fontFamily = '',
     this.fontSize = 18,
     this.lineHeight = 1.8,
@@ -211,6 +222,9 @@ class Settings {
 
   /// 'system' | 'light' | 'dark'
   final String theme;
+
+  /// 强调色家族（见 kAccentNames）。
+  final String accent;
 
   /// 空串 = 系统默认字体。
   final String fontFamily;
@@ -228,6 +242,7 @@ class Settings {
 
   Map<String, String> toMap() => {
     'theme': theme,
+    'accent': accent,
     'fontFamily': fontFamily,
     'fontSize': fontSize.toString(),
     'lineHeight': lineHeight.toString(),
@@ -238,6 +253,7 @@ class Settings {
 
   Settings copyWith({
     String? theme,
+    String? accent,
     String? fontFamily,
     double? fontSize,
     double? lineHeight,
@@ -246,6 +262,7 @@ class Settings {
     bool? focusDim,
   }) => Settings(
     theme: theme ?? this.theme,
+    accent: accent ?? this.accent,
     fontFamily: fontFamily ?? this.fontFamily,
     fontSize: fontSize ?? this.fontSize,
     lineHeight: lineHeight ?? this.lineHeight,
@@ -268,10 +285,12 @@ class Settings {
     }
 
     final theme = kv['theme'];
+    final accent = kv['accent'];
     return Settings(
       theme: (theme == 'system' || theme == 'light' || theme == 'dark')
           ? theme!
           : 'system',
+      accent: kAccentNames.contains(accent) ? accent! : 'halo',
       fontFamily: kv['fontFamily'] ?? '',
       fontSize: parseD('fontSize', 18, 12, 28),
       lineHeight: parseD('lineHeight', 1.8, 1.2, 2.4),

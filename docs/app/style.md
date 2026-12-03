@@ -2,8 +2,8 @@
 
 Status: Deprecated
 
-> 历史方案，仅供追溯，禁止作为新实现依据。2026-08 起的唯一视觉事实源为
-> 根目录 [design.md](../../design.md)（Notion 风格）。
+> 历史方案，仅供追溯，禁止作为新实现依据。2026-12 起的唯一视觉事实源为
+> 根目录 [design.md](../../design.md)（Incipit / Cosmofi 风格）。
 
 ## 1. 风格定位
 

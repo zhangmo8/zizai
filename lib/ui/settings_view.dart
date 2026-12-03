@@ -16,7 +16,7 @@ import 'package:flutter/services.dart'
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../app.dart' show appColorsOf;
+import '../app.dart' show AppTheme, appColorsOf;
 import '../core/app_logger.dart';
 import '../core/backup/backup.dart';
 import '../core/export.dart' show exportPlainText;
@@ -29,6 +29,7 @@ import '../state/settings_controller.dart';
 import '../util/date_format.dart' show localDateKey, relativeTime;
 import '../util/platform.dart';
 import 'export_dialog.dart';
+import 'theme/incipit_palette.dart';
 import 'zz.dart';
 
 /// 常见中文字体候选（「系统默认」= 空串）。跨端一致的字体枚举无官方 API，
@@ -307,7 +308,7 @@ class _SettingsViewState extends State<SettingsView> {
     final confirmed = await zzConfirm(
       context,
       title: '恢复默认设置？',
-      message: '主题、字体、字号、行距会恢复为默认值；不会删除文档或备份。',
+      message: '主题、强调色、字体、字号、行距会恢复为默认值；不会删除文档或备份。',
       confirmLabel: '恢复默认',
       danger: true,
     );
@@ -328,7 +329,11 @@ class _SettingsViewState extends State<SettingsView> {
     children: [
       _SettingsGroup(
         label: '界面',
-        children: [_row('主题', _themePicker()), _row('字体', _fontPicker())],
+        children: [
+          _row('主题', _themePicker()),
+          _row('强调色', _accentPicker()),
+          _row('字体', _fontPicker()),
+        ],
       ),
       _SettingsGroup(
         label: '编辑器',
@@ -629,6 +634,45 @@ class _SettingsViewState extends State<SettingsView> {
         (label: '深色', value: 'dark'),
       ],
       onChanged: (v) => _update(_s.copyWith(theme: v)),
+    );
+  }
+
+  /// 强调色家族：六色圆点，选中项加深描边 + 对勾。
+  Widget _accentPicker() {
+    final palette = paletteFor(Theme.of(context).brightness);
+    final colors = Theme.of(context).colorScheme;
+    return Wrap(
+      spacing: 10,
+      runSpacing: 8,
+      alignment: WrapAlignment.end,
+      children: [
+        for (final accent in AccentFamily.values)
+          Tooltip(
+            message: accent.display,
+            child: InkWell(
+              key: ValueKey('accent-${accent.name}'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => _update(_s.copyWith(accent: accent.name)),
+              child: Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: palette.family(accent).foreground,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: _s.accent == accent.name
+                        ? colors.onSurface
+                        : Colors.transparent,
+                    width: 2,
+                  ),
+                ),
+                child: _s.accent == accent.name
+                    ? Icon(Icons.check, size: 13, color: palette.background)
+                    : null,
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -1622,6 +1666,7 @@ class _SettingsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 24),
       child: Column(
@@ -1636,7 +1681,24 @@ class _SettingsGroup extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          ...children,
+          Container(
+            decoration: BoxDecoration(
+              color: appColorsOf(context).page,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: colors.outline),
+            ),
+            clipBehavior: Clip.antiAlias,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0) Divider(height: 1, color: colors.outlineVariant),
+                  children[i],
+                ],
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -1660,9 +1722,6 @@ class _SettingsRow extends StatelessWidget {
     return Container(
       constraints: const BoxConstraints(minHeight: 52),
       padding: const EdgeInsets.symmetric(vertical: 8),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: colors.outline)),
-      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -1978,18 +2037,55 @@ Future<void> showGlobalSettings(
     autoFocusBackup: autoFocusBackup,
     mcp: mcp,
   );
+  Widget themed(Widget child) =>
+      _SettingsThemeScope(settings: settings, child: child);
   if (isAndroidPlatform) {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => Scaffold(body: view),
+        builder: (_) => themed(Scaffold(body: view)),
       ),
     );
   } else {
     await showDialog<void>(
       context: context,
-      builder: (_) =>
-          Dialog(child: SizedBox(width: 840, height: 620, child: view)),
+      builder: (_) => themed(
+        Dialog(child: SizedBox(width: 840, height: 620, child: view)),
+      ),
+    );
+  }
+}
+
+/// 设置弹层内部的主题作用域。
+///
+/// showDialog 在路由创建时捕获 InheritedTheme，之后 App 主题变化不会重新
+/// 解析（CapturedThemes），导致弹层内切换主题/强调色没有即时预览；这里订阅
+/// SettingsController，在弹层内部重建一层 Theme。
+class _SettingsThemeScope extends StatelessWidget {
+  const _SettingsThemeScope({required this.settings, required this.child});
+
+  final SettingsController settings;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: settings,
+      child: child,
+      builder: (context, child) {
+        final brightness = switch (settings.settings.theme) {
+          'light' => Brightness.light,
+          'dark' => Brightness.dark,
+          _ => MediaQuery.platformBrightnessOf(context),
+        };
+        final accent = accentFromName(settings.settings.accent);
+        return Theme(
+          data: brightness == Brightness.dark
+              ? AppTheme.dark(accent: accent)
+              : AppTheme.light(accent: accent),
+          child: child!,
+        );
+      },
     );
   }
 }

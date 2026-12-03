@@ -1805,7 +1805,7 @@ class _EditorViewState extends State<EditorView> {
               ),
             Expanded(
               child: ColoredBox(
-                color: Theme.of(context).scaffoldBackgroundColor,
+                color: appColorsOf(context).page,
                 child: FocusView(
                   focusMode: focusMode,
                   onExit: widget.onToggleFocusMode,
@@ -1926,9 +1926,7 @@ class _EditorViewState extends State<EditorView> {
                       editorKey: _editorKey,
                       controller: _quill,
                       scrollController: _scroll,
-                      dimColor: Theme.of(
-                        context,
-                      ).scaffoldBackgroundColor.withValues(alpha: 0.6),
+                      dimColor: appColors.page.withValues(alpha: 0.6),
                       child: editor,
                     )
                   : editor,
@@ -1940,7 +1938,7 @@ class _EditorViewState extends State<EditorView> {
           Positioned.fill(
             child: IgnorePointer(
               child: ColoredBox(
-                color: Theme.of(context).scaffoldBackgroundColor,
+                color: appColors.page,
                 child: _NoDocumentHint(colors: colors),
               ),
             ),
@@ -2209,7 +2207,7 @@ class _EditorHeader extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return GlassSurface(
-      color: Theme.of(context).scaffoldBackgroundColor,
+      color: appColors.page,
       border: Border(bottom: BorderSide(color: colors.outline)),
       child: SizedBox(
         height: 46,
@@ -2794,10 +2792,11 @@ class _FormatToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final appColors = appColorsOf(context);
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: Theme.of(context).scaffoldBackgroundColor,
+        color: appColors.page,
         border: Border(bottom: BorderSide(color: colors.outline)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),

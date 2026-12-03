@@ -108,7 +108,7 @@ class _StatusBarState extends State<StatusBar> {
     final progress = (delta / goal.words).clamp(0.0, 1.0);
 
     return GlassSurface(
-      color: Theme.of(context).scaffoldBackgroundColor,
+      color: appColorsOf(context).page,
       padding: const EdgeInsets.symmetric(horizontal: 18),
       border: Border(top: BorderSide(color: colors.outline)),
       child: SizedBox(
