@@ -624,19 +624,30 @@ class _HoverCardState extends State<_HoverCard> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 100),
+          curve: Curves.easeOut,
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            // Notion 灰阶（design.md §2/§3）：hover 只做轻背景过渡 + divider
-            // 描边。不加 hover 阴影：①design.md §3 规定阴影仅浮层可用；
-            // ②boxShadow 在 null ↔ 列表间切换会让 AnimatedContainer 的
-            // decoration 插值单帧跳变，表现为 hover 闪烁。
             color: _pressed
                 ? appColors.rowSelected
                 : _hover
                 ? appColors.surfaceHover
                 : appColors.surfaceRaised,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: colors.outline),
+            border: Border.all(
+              color: _hover
+                  ? colors.onSurface.withValues(alpha: 0.18)
+                  : colors.outline,
+            ),
+            // 阴影列表始终存在且长度固定：只插值 alpha/blur/offset。早前
+            // null ↔ 单元素列表切换时 AnimatedContainer 装饰插值会单帧跳变，
+            // 表现为 hover 闪烁（14be1d4 因此回退过阴影）。
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: _hover ? 0.10 : 0),
+                blurRadius: _hover ? 16 : 0,
+                offset: Offset(0, _hover ? 4 : 0),
+              ),
+            ],
           ),
           child: widget.child,
         ),

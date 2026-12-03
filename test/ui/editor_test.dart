@@ -1178,4 +1178,76 @@ void main() {
     expect(editor.controller.selection.baseOffset, 0);
     expect(editor.controller.selection.extentOffset, 2);
   });
+
+  testWidgets('页边大纲刻度：两个以上标题时出现', (tester) async {
+    final (library, settings, db, _, _) = (await tester.runAsync(
+      () => makeApp(),
+    ))!;
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
+    await tester.pump();
+
+    final editor = tester.widget<q.QuillEditor>(find.byType(q.QuillEditor));
+    final controller = editor.controller;
+    controller.replaceText(
+      0,
+      controller.document.length - 1,
+      '甲\n乙\n丙',
+      TextSelection.collapsed(offset: 5),
+    );
+    for (final start in [0, 2, 4]) {
+      controller.updateSelection(
+        TextSelection(baseOffset: start, extentOffset: start + 1),
+        q.ChangeSource.local,
+      );
+      controller.formatSelection(q.Attribute.h1);
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byKey(const ValueKey('outline-ticks')), findsOneWidget);
+
+    await tester.runAsync(() => db.close());
+  });
+
+  testWidgets('命令面板：Ctrl/Cmd+K 打开 → 过滤 → Esc 关闭', (tester) async {
+    final (library, settings, db, _, _) = (await tester.runAsync(
+      () => makeApp(),
+    ))!;
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
+    await tester.pump();
+
+    await press(tester, [modifierKey(), LogicalKeyboardKey.keyK]);
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(Dialog);
+    expect(dialog, findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text('新建章节')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('搜索全书')),
+      findsOneWidget,
+    );
+
+    await tester.enterText(
+      find.descendant(of: dialog, matching: find.byType(TextField)),
+      '设置',
+    );
+    await tester.pump();
+    expect(
+      find.descendant(of: dialog, matching: find.text('写作设置')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('搜索全书')),
+      findsNothing,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+
+    await tester.runAsync(() => db.close());
+  });
 }

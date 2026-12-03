@@ -1792,6 +1792,7 @@ class _ShortcutsDialog extends StatelessWidget {
           _ShortcutEntry('立即保存', [mod, 'S']),
           _ShortcutEntry('切换侧边栏', [mod, 'B']),
           _ShortcutEntry('全书搜索', [mod, 'P']),
+          _ShortcutEntry('命令面板', [mod, 'K']),
           _ShortcutEntry('查找 / 替换（当前文档）', [mod, 'F']),
           _ShortcutEntry('沉浸模式', [mod, shift, 'F']),
           _ShortcutEntry('退出沉浸 / 收起工具栏', ['Esc']),

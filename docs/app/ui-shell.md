@@ -87,6 +87,7 @@ Drawer（左滑入，覆盖，宽 360px，含遮罩 0.3 黑）
 |---|---|---|
 | `Ctrl/Cmd + B` | 全局（桌面） | 切换侧边栏显隐（EditorHeader 左侧 menu 按钮同样可切换，见 ui-editor.md） |
 | `Ctrl/Cmd + P` | 全局（桌面） | 打开全书搜索（ui-sidebar.md §全书搜索）；沉浸模式下吞掉不响应 |
+| `Ctrl/Cmd + K` | 全局（桌面） | 打开命令面板：新建章节、全书搜索、写作/全局设置、侧边栏、沉浸模式、回到书架；沉浸模式下吞掉不响应 |
 | Drawer 边缘滑动 | Android | 打开/关闭侧边栏 |
 | 遮罩点击 | Android Drawer | 关闭抽屉 |
 | 系统返回键 | Android | 分层拦截（Shell PopScope）：沉浸模式 → 退出沉浸；Drawer 开着 → 只关 Drawer；否则 → 关当前笔记本回书架。**不直接退出 App**（书架页返回才退出） |

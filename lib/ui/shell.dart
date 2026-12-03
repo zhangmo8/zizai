@@ -16,14 +16,17 @@ import '../core/backup/backup.dart';
 import '../core/app_logger.dart';
 import '../core/book_search.dart';
 import '../core/crash_journal.dart';
+import '../core/models.dart' show VolumeMode;
 import '../core/snapshot_history.dart';
 import '../core/update.dart';
 import '../state/library_controller.dart';
 import '../state/mcp_controller.dart';
 import '../state/settings_controller.dart';
 import '../util/ime_state.dart';
+import '../util/platform.dart';
 import 'book_search_dialog.dart';
 import 'book_settings.dart';
+import 'command_palette.dart';
 import 'editor.dart';
 import 'glass.dart';
 import 'settings_view.dart';
@@ -90,6 +93,7 @@ class _ShellState extends State<Shell> {
   /// 全书搜索命中 → 编辑器定位请求（editor 消费后清空）。
   final ValueNotifier<EditorJumpRequest?> _jumpRequest = ValueNotifier(null);
   bool _bookSearchOpen = false;
+  bool _paletteOpen = false;
   WidgetsBindingObserver? _lifecycleObserver;
 
   @override
@@ -149,6 +153,10 @@ class _ShellState extends State<Shell> {
       if (!_focusMode) _openBookSearch();
       return true;
     }
+    if (key == LogicalKeyboardKey.keyK && mod) {
+      if (!_focusMode) unawaited(_openCommandPalette());
+      return true;
+    }
     if (key == LogicalKeyboardKey.escape) {
       if (_focusMode) {
         setState(() => _focusMode = false);
@@ -197,6 +205,127 @@ class _ShellState extends State<Shell> {
     } finally {
       _bookSearchOpen = false;
     }
+  }
+
+  /// 命令面板：按当前上下文列出可用操作（Cmd/Ctrl+K）。
+  Future<void> _openCommandPalette() async {
+    if (_paletteOpen) return;
+    _paletteOpen = true;
+    try {
+      final nb = widget.library.currentNotebook;
+      final mod = isMacOS ? '⌘' : 'Ctrl+';
+      await showCommandPalette(context, [
+        if (nb != null)
+          ZzCommand(
+            id: 'new-chapter',
+            label: '新建章节',
+            icon: Icons.add,
+            keywords: const ['chapter', 'xinjian', 'zhangjie'],
+            onSelect: () => unawaited(_createChapter()),
+          ),
+        ZzCommand(
+          id: 'book-search',
+          label: '搜索全书',
+          icon: Icons.search,
+          hint: '${mod}P',
+          keywords: const ['search', 'sousuo'],
+          onSelect: () => unawaited(_openBookSearch()),
+        ),
+        ZzCommand(
+          id: 'word-dist',
+          label: '章节字数分布',
+          icon: Icons.bar_chart,
+          keywords: const ['pace', '节奏', 'dist'],
+          onSelect: () => unawaited(_openWordDist()),
+        ),
+        if (nb != null)
+          ZzCommand(
+            id: 'book-settings',
+            label: '写作设置',
+            icon: Icons.tune,
+            keywords: const ['goal', '目标', 'daily'],
+            onSelect: _openBookSettings,
+          ),
+        ZzCommand(
+          id: 'global-settings',
+          label: '全局设置',
+          icon: Icons.settings_outlined,
+          keywords: const ['theme', 'accent', '外观', '强调色'],
+          onSelect: () => _openSettings(),
+        ),
+        if (isDesktopPlatform)
+          ZzCommand(
+            id: 'toggle-sidebar',
+            label: _sidebarVisible ? '隐藏侧边栏' : '显示侧边栏',
+            icon: Icons.view_sidebar_outlined,
+            hint: '${mod}B',
+            keywords: const ['sidebar', '侧栏'],
+            onSelect: () => setState(() => _sidebarVisible = !_sidebarVisible),
+          ),
+        ZzCommand(
+          id: 'focus-mode',
+          label: _focusMode ? '退出沉浸模式' : '进入沉浸模式',
+          icon: Icons.fullscreen,
+          hint: '$mod⇧F',
+          keywords: const ['focus', 'immersive', '全屏'],
+          onSelect: () => setState(() => _focusMode = !_focusMode),
+        ),
+        ZzCommand(
+          id: 'back',
+          label: '回到书架',
+          icon: Icons.arrow_back,
+          keywords: const ['back', 'library', '书架'],
+          onSelect: () => unawaited(_goBack()),
+        ),
+      ]);
+    } finally {
+      _paletteOpen = false;
+    }
+  }
+
+  /// 命令面板「新建章节」：与侧边栏 + 新建同规则（自动编号、手动分卷归卷），
+  /// 区别是创建后直接进入新章节。
+  Future<void> _createChapter() async {
+    final nb = widget.library.currentNotebook;
+    if (nb == null) return;
+    final title = suggestedChapterTitle(widget.library.documentsOf(nb.id));
+    final cfg = widget.settings.volumeForNotebook(nb.id);
+    String? volumeId;
+    if (cfg.enabled &&
+        widget.settings.volumeViewGrouped &&
+        cfg.mode == VolumeMode.manual) {
+      final cur = widget.library.currentDocument;
+      final volumes = widget.library.volumesOf(nb.id);
+      if (cur != null &&
+          cur.notebookId == nb.id &&
+          cur.volumeId != null &&
+          volumes.any((v) => v.id == cur.volumeId)) {
+        volumeId = cur.volumeId;
+      } else if (volumes.isNotEmpty) {
+        volumeId = volumes.last.id;
+      } else {
+        volumeId = (await widget.library.createVolume(nb.id, name: '第一卷')).id;
+      }
+    }
+    final doc = await widget.library.createDocument(
+      nb.id,
+      title: title,
+      volumeId: volumeId,
+    );
+    await widget.library.switchDocument(doc.id);
+  }
+
+  void _openBookSettings() {
+    final nb = widget.library.currentNotebook;
+    if (nb == null) return;
+    showDialog<void>(
+      context: context,
+      builder: (_) => BookSettingsDialog(
+        notebook: nb,
+        library: widget.library,
+        settings: widget.settings,
+      ),
+    );
   }
 
   /// 章节字数分布（节奏图）：点击某章跳转。

@@ -143,8 +143,9 @@ info = Halo。选区用当前家族的 `surface`，光标用它 `foreground`。
 - [x] 编辑器 / 顶栏 / 格式条 / 状态栏分层为 `page`，外壳为 `background`
 - [x] 设置分组改为卡片（page + hairline + 组内分隔线）
 - [x] toast 改为 elevated 卡片（不再用深色胶囊）
-- [ ] 书架卡片按反色调墨增强 hover 质感（第二期）
-- [ ] 命令面板 Cmd/Ctrl+K（第二期）
-- [ ] 页边 outline 刻度、滚动边缘渐隐（第二期）
+- [x] 书架卡片 hover：固定长度阴影列表插值（只动 alpha/blur/offset，避免
+  null↔list 装饰跳变闪烁）+ 描边加深
+- [x] 命令面板 Cmd/Ctrl+K：输入过滤、↑↓ 循环、Enter 执行、Esc 关闭
+- [x] 页边 outline 刻度（收起大纲时按标题相对位置绘制）+ 编辑区上下缘滚动渐隐
 - [ ] 内置第三方配色（Nord / Catppuccin / Rosé Pine / Gruvbox / Everforest）
   与自定义主题 JSON 导入（第三期，待定）

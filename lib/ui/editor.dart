@@ -1426,6 +1426,36 @@ class _EditorViewState extends State<EditorView> {
     if (active != _outlineActive) setState(() => _outlineActive = active);
   }
 
+  /// 大纲刻度的相对位置（0–1）：标题 caret 文档坐标 / 总滚动高度；
+  /// 渲染层未就绪时退回字符偏移比例（近似，仅作边缘刻度）。
+  List<double> _outlineTickFractions() {
+    if (_outlineEntries.isEmpty) return const [];
+    final render = _editorKey.currentState?.renderEditor;
+    final extent = _scroll.hasClients
+        ? _scroll.position.maxScrollExtent + _scroll.position.viewportDimension
+        : null;
+    if (render != null && render.attached && extent != null && extent > 0) {
+      final maxOffset = _quill.document.length - 1;
+      return [
+        for (final e in _outlineEntries)
+          (render
+                      .getLocalRectForCaret(
+                        TextPosition(
+                          offset: e.offset.clamp(0, maxOffset).toInt(),
+                        ),
+                      )
+                      .top /
+                  extent)
+              .clamp(0.0, 1.0),
+      ];
+    }
+    final total = _quill.document.toPlainText().length;
+    if (total <= 0) return const [];
+    return [
+      for (final e in _outlineEntries) (e.offset / total).clamp(0.0, 1.0),
+    ];
+  }
+
   /// 点击跳转：光标至标题行首，标题滚动到视口上 1/3 处。
   void _jumpToOutline(OutlineEntry entry) {
     final length = _quill.document.length;
@@ -1933,6 +1963,42 @@ class _EditorViewState extends State<EditorView> {
             ),
           ),
         ),
+        // 滚动边缘渐隐：内容与 chrome 交界处按滚动状态淡入，避免文字硬切。
+        if (hasDoc)
+          Positioned.fill(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: _maxContentWidth),
+                child: IgnorePointer(
+                  child: _EditorEdgeFade(
+                    controller: _scroll,
+                    color: appColors.page,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        // 页边大纲刻度：不拦截滚动/点击，仅标示标题在全文中的相对位置。
+        if (hasDoc &&
+            !focusMode &&
+            isDesktopPlatform &&
+            !showDockedOutline &&
+            _outlineEntries.length >= 2)
+          Positioned(
+            right: 10,
+            top: 72,
+            bottom: 72,
+            width: 14,
+            child: IgnorePointer(
+              key: const ValueKey('outline-ticks'),
+              child: _OutlineTicks(
+                fractions: _outlineTickFractions(),
+                activeIndex: _outlineActive,
+                color: colors.primary,
+                muted: colors.onSurface.withValues(alpha: 0.2),
+              ),
+            ),
+          ),
         // 未选择文档：编辑器保持挂载（占位空态），上面盖引导提示。
         if (!hasDoc)
           Positioned.fill(
@@ -3309,4 +3375,133 @@ class _FocusDimPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _FocusDimPainter oldDelegate) => true;
+}
+
+/// 编辑器上下边缘渐隐：按滚动位置淡入页面底色渐变，不拦截指针。
+class _EditorEdgeFade extends StatefulWidget {
+  const _EditorEdgeFade({required this.controller, required this.color});
+
+  final ScrollController controller;
+  final Color color;
+
+  @override
+  State<_EditorEdgeFade> createState() => _EditorEdgeFadeState();
+}
+
+class _EditorEdgeFadeState extends State<_EditorEdgeFade> {
+  bool _top = false;
+  bool _bottom = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_sync);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sync();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _EditorEdgeFade oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_sync);
+      widget.controller.addListener(_sync);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sync();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_sync);
+    super.dispose();
+  }
+
+  void _sync() {
+    if (!mounted || !widget.controller.hasClients) return;
+    final position = widget.controller.position;
+    final top = position.pixels > 1;
+    final bottom = position.pixels < position.maxScrollExtent - 1;
+    if (top != _top || bottom != _bottom) {
+      setState(() {
+        _top = top;
+        _bottom = bottom;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget edge(bool visible, {required bool top}) {
+      final transparent = widget.color.withValues(alpha: 0);
+      return Positioned(
+        top: top ? 0 : null,
+        bottom: top ? null : 0,
+        left: 0,
+        right: 0,
+        height: 24,
+        child: AnimatedOpacity(
+          opacity: visible ? 1 : 0,
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOut,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+                end: top ? Alignment.bottomCenter : Alignment.topCenter,
+                colors: [widget.color, transparent],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Stack(children: [edge(_top, top: true), edge(_bottom, top: false)]);
+  }
+}
+
+/// 页边大纲刻度：按标题在文档中的相对位置画短横线，当前项 accent 加长。
+class _OutlineTicks extends StatelessWidget {
+  const _OutlineTicks({
+    required this.fractions,
+    required this.activeIndex,
+    required this.color,
+    required this.muted,
+  });
+
+  final List<double> fractions;
+  final int activeIndex;
+  final Color color;
+  final Color muted;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final height = constraints.maxHeight;
+        return Stack(
+          children: [
+            for (var i = 0; i < fractions.length; i++)
+              Positioned(
+                right: 2,
+                top: (fractions[i] * (height - 3)).clamp(0.0, height - 3),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  curve: Curves.easeOut,
+                  width: i == activeIndex ? 12 : 7,
+                  height: 2,
+                  decoration: BoxDecoration(
+                    color: i == activeIndex ? color : muted,
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
 }
