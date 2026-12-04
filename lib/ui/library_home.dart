@@ -19,7 +19,10 @@ import '../core/update.dart';
 import '../state/library_controller.dart';
 import '../state/mcp_controller.dart';
 import '../state/settings_controller.dart';
+import 'book_flight.dart';
+import 'motion.dart';
 import 'settings_view.dart';
+import 'typography.dart';
 import 'zz.dart';
 
 /// 笔记本管理页。
@@ -163,9 +166,18 @@ class _HomeState extends State<_Home> {
     widget.settings.setHomeView(v == _HomeView.list ? 'list' : 'grid');
   }
 
+  int _totalWords() {
+    var total = 0;
+    for (final nb in widget.library.notebooks) {
+      total += widget.library.wordsOf(nb.id);
+    }
+    return total;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final appColors = appColorsOf(context);
     final notebooks = widget.library.notebooks;
     final loading = widget.library.loading;
 
@@ -175,37 +187,57 @@ class _HomeState extends State<_Home> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 顶栏：标题 + 视图切换 + 新建 + 全局设置
+            // 顶栏：安静的页面标题 + 分页统计 + 视图切换/新建/设置。
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 14, 10),
-              child: Row(
-                children: [
-                  Text(
-                    '笔记本',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: colors.onSurface,
-                    ),
+              padding: const EdgeInsets.fromLTRB(24, 14, 16, 12),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 980),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              '笔记本',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              '${notebooks.length} 本 · ${_fmtWords(_totalWords())} 字',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: appColors.textTertiary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _ViewToggle(
+                        view: _view,
+                        onChanged: _setView,
+                      ),
+                      const SizedBox(width: 4),
+                      ZzIconButton(
+                        tooltip: '新建笔记本',
+                        icon: Icons.add,
+                        onPressed: widget.onNewNotebook,
+                      ),
+                      ZzIconButton(
+                        tooltip: '设置',
+                        icon: Icons.settings_outlined,
+                        onPressed: widget.onOpenSettings,
+                        badge: widget.showUpdateBadge,
+                      ),
+                    ],
                   ),
-                  const Spacer(),
-                  _ViewToggle(
-                    view: _view,
-                    onChanged: _setView,
-                  ),
-                  const SizedBox(width: 4),
-                  ZzIconButton(
-                    tooltip: '新建笔记本',
-                    icon: Icons.add,
-                    onPressed: widget.onNewNotebook,
-                  ),
-                  ZzIconButton(
-                    tooltip: '设置',
-                    icon: Icons.settings_outlined,
-                    onPressed: widget.onOpenSettings,
-                    badge: widget.showUpdateBadge,
-                  ),
-                ],
+                ),
               ),
             ),
             const Divider(height: 1),
@@ -254,6 +286,7 @@ class _ViewToggle extends StatelessWidget {
     return Tooltip(
       message: gridActive ? '列表视图' : '网格视图',
       child: InkWell(
+        mouseCursor: SystemMouseCursors.click,
         onTap: () => onChanged(gridActive ? _HomeView.list : _HomeView.grid),
         borderRadius: BorderRadius.circular(4),
         child: Container(
@@ -302,31 +335,39 @@ class _GridHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = (constraints.maxWidth / 240).floor().clamp(2, 6);
-        return GridView.builder(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisSpacing: 14,
-            crossAxisSpacing: 14,
-            childAspectRatio: 1.5,
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 980),
+        child: GridView.builder(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 40),
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 240,
+            mainAxisSpacing: 20,
+            crossAxisSpacing: 20,
+            childAspectRatio: 0.78,
           ),
           itemCount: notebooks.length,
           itemBuilder: (context, index) {
             final nb = notebooks[index];
+            final docs = library.documentsOf(nb.id);
             return _NotebookCard(
               notebook: nb,
-              documentCount: library.documentsOf(nb.id).length,
+              documentCount: docs.length,
               words: library.wordsOf(nb.id),
+              latestTitle: docs.isEmpty
+                  ? null
+                  : docs
+                        .reduce(
+                          (a, b) => a.updatedAt >= b.updatedAt ? a : b,
+                        )
+                        .title,
               onTap: () => onOpen(nb.id),
               onRename: () => onRename(nb),
               onDelete: () => onDelete(nb),
             );
           },
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -349,21 +390,26 @@ class _ListHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
-      itemCount: notebooks.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
-      itemBuilder: (context, index) {
-        final nb = notebooks[index];
-        return _NotebookRow(
-          notebook: nb,
-          documentCount: library.documentsOf(nb.id).length,
-          words: library.wordsOf(nb.id),
-          onTap: () => onOpen(nb.id),
-          onRename: () => onRename(nb),
-          onDelete: () => onDelete(nb),
-        );
-      },
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 980),
+        child: ListView.separated(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+          itemCount: notebooks.length,
+          separatorBuilder: (_, _) => const Divider(height: 1),
+          itemBuilder: (context, index) {
+            final nb = notebooks[index];
+            return _NotebookRow(
+              notebook: nb,
+              documentCount: library.documentsOf(nb.id).length,
+              words: library.wordsOf(nb.id),
+              onTap: () => onOpen(nb.id),
+              onRename: () => onRename(nb),
+              onDelete: () => onDelete(nb),
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -458,12 +504,13 @@ class _NameDialogState extends State<_NameDialog> {
   }
 }
 
-/// 网格卡片（无封面）。
-class _NotebookCard extends StatelessWidget {
+/// 网格卡片：书脊封面 + 衬线书名 + 章节/字数。
+class _NotebookCard extends StatefulWidget {
   const _NotebookCard({
     required this.notebook,
     required this.documentCount,
     required this.words,
+    required this.latestTitle,
     required this.onTap,
     required this.onRename,
     required this.onDelete,
@@ -472,44 +519,81 @@ class _NotebookCard extends StatelessWidget {
   final Notebook notebook;
   final int documentCount;
   final int words;
+  final String? latestTitle;
   final VoidCallback onTap;
   final VoidCallback onRename;
   final VoidCallback onDelete;
+
+  @override
+  State<_NotebookCard> createState() => _NotebookCardState();
+}
+
+class _NotebookCardState extends State<_NotebookCard> {
+  final GlobalKey _titleKey = GlobalKey();
+
+  void _open() {
+    zzOpenNotebookWithFlight(
+      context: context,
+      titleKey: _titleKey,
+      title: widget.notebook.name,
+      onOpen: widget.onTap,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return _HoverCard(
-      onTap: onTap,
+      onTap: _open,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // 一页素封面：只有书名和底部计数，靠版式而不是色块/阴影。
+          Text(
+            widget.notebook.name,
+            key: _titleKey,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: zzSerifText(
+              18,
+              weight: FontWeight.w600,
+              height: 1.45,
+              color: colors.onSurface,
+            ),
+          ),
+          if (widget.latestTitle != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '最近 · ${widget.latestTitle}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: appColors.textTertiary,
+              ),
+            ),
+          ],
+          const Spacer(),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
                 child: Text(
-                  notebook.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  '${widget.documentCount} 章 · ${_fmtWords(widget.words)} 字',
                   style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurface,
+                    fontSize: 10.5,
+                    letterSpacing: 0.3,
+                    color: appColors.textTertiary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
               _CardMenu(
-                onRename: onRename,
-                onDelete: onDelete,
+                onRename: widget.onRename,
+                onDelete: widget.onDelete,
               ),
             ],
-          ),
-          const Spacer(),
-          Text(
-            '$documentCount 章 · ${_fmtWords(words)} 字',
-            style: TextStyle(fontSize: 12, color: appColors.textTertiary),
           ),
         ],
       ),
@@ -517,8 +601,8 @@ class _NotebookCard extends StatelessWidget {
   }
 }
 
-/// 列表行。
-class _NotebookRow extends StatelessWidget {
+/// 列表行：小书脊 + 衬线书名 + 章节/字数。
+class _NotebookRow extends StatefulWidget {
   const _NotebookRow({
     required this.notebook,
     required this.documentCount,
@@ -536,33 +620,58 @@ class _NotebookRow extends StatelessWidget {
   final VoidCallback onDelete;
 
   @override
+  State<_NotebookRow> createState() => _NotebookRowState();
+}
+
+class _NotebookRowState extends State<_NotebookRow> {
+  final GlobalKey _titleKey = GlobalKey();
+
+  void _open() {
+    zzOpenNotebookWithFlight(
+      context: context,
+      titleKey: _titleKey,
+      title: widget.notebook.name,
+      startFontSize: 15.5,
+      onOpen: widget.onTap,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return _HoverRow(
-      onTap: onTap,
+      onTap: _open,
       child: Row(
         children: [
           Expanded(
             child: Text(
-              notebook.name,
+              widget.notebook.name,
+              key: _titleKey,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
+              style: zzSerifText(
+                15.5,
+                weight: FontWeight.w500,
+                height: 1.3,
                 color: colors.onSurface,
               ),
             ),
           ),
+          const SizedBox(width: 12),
           Text(
-            '$documentCount 章 · ${_fmtWords(words)} 字',
-            style: TextStyle(fontSize: 12, color: appColors.textTertiary),
+            '${widget.documentCount} 章 · ${_fmtWords(widget.words)} 字',
+            style: TextStyle(
+              fontSize: 11,
+              letterSpacing: 0.3,
+              color: appColors.textTertiary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           _CardMenu(
-            onRename: onRename,
-            onDelete: onDelete,
+            onRename: widget.onRename,
+            onDelete: widget.onDelete,
           ),
         ],
       ),
@@ -581,9 +690,9 @@ class _CardMenu extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return PopupMenuButton<String>(
       tooltip: '更多',
-      icon: Icon(Icons.more_horiz, size: 18, color: colors.onSurfaceVariant),
+      icon: Icon(Icons.more_horiz, size: 16, color: colors.onSurfaceVariant),
       padding: EdgeInsets.zero,
-      splashRadius: 14,
+      splashRadius: 12,
       itemBuilder: (_) => [
         const PopupMenuItem(value: 'rename', child: Text('重命名')),
         const PopupMenuItem(value: 'delete', child: Text('删除')),
@@ -622,32 +731,24 @@ class _HoverCardState extends State<_HoverCard> {
         onTapUp: (_) => setState(() => _pressed = false),
         onTapCancel: () => setState(() => _pressed = false),
         onTap: widget.onTap,
+        // 平面纸张，不做位移/缩放/阴影：卡片在指针下移动会让「底边 2px
+        // 内」的悬停反复 enter/exit 抖动；层级交给底色和描边深浅。
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 100),
-          curve: Curves.easeOut,
+          duration: ZzMotion.fast,
+          curve: ZzMotion.curve,
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: _pressed
                 ? appColors.rowSelected
                 : _hover
                 ? appColors.surfaceHover
-                : appColors.surfaceRaised,
-            borderRadius: BorderRadius.circular(8),
+                : appColors.page,
+            borderRadius: BorderRadius.circular(4),
             border: Border.all(
               color: _hover
-                  ? colors.onSurface.withValues(alpha: 0.18)
+                  ? colors.onSurfaceVariant.withValues(alpha: 0.45)
                   : colors.outline,
             ),
-            // 阴影列表始终存在且长度固定：只插值 alpha/blur/offset。早前
-            // null ↔ 单元素列表切换时 AnimatedContainer 装饰插值会单帧跳变，
-            // 表现为 hover 闪烁（14be1d4 因此回退过阴影）。
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: _hover ? 0.10 : 0),
-                blurRadius: _hover ? 16 : 0,
-                offset: Offset(0, _hover ? 4 : 0),
-              ),
-            ],
           ),
           child: widget.child,
         ),
@@ -685,15 +786,16 @@ class _HoverRowState extends State<_HoverRow> {
         onTapCancel: () => setState(() => _pressed = false),
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 100),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          duration: ZzMotion.fast,
+          curve: ZzMotion.curve,
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
           decoration: BoxDecoration(
             color: _pressed
                 ? appColors.rowSelected
                 : _hover
                 ? appColors.surfaceHover
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(4),
           ),
           child: widget.child,
         ),
@@ -720,7 +822,11 @@ class _EmptyHome extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             '还没有笔记本',
-            style: TextStyle(fontSize: 15, color: colors.onSurface),
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: colors.onSurface,
+            ),
           ),
           const SizedBox(height: 4),
           Text(
@@ -734,6 +840,7 @@ class _EmptyHome extends StatelessWidget {
     );
   }
 }
+
 
 /// 字数格式化：≥10000 → 1.2万。
 String _fmtWords(int words) {

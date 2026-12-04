@@ -96,6 +96,7 @@ class _BookSearchPanelState extends State<_BookSearchPanel> {
       return;
     }
     setState(() => _searching = true);
+    await widget.library.ensureContentsLoaded();
     final scope = widget.scopeNotebookId;
     final groups = await searchBook(
       notebooks: _scopeNotebooks(),
@@ -131,6 +132,7 @@ class _BookSearchPanelState extends State<_BookSearchPanel> {
     final query = _query.text.trim();
     if (query.isEmpty) return;
     setState(() => _previewing = true);
+    await widget.library.ensureContentsLoaded();
     final scope = widget.scopeNotebookId;
     final previews = await previewReplaceInBook(
       notebooks: _scopeNotebooks(),
@@ -151,6 +153,7 @@ class _BookSearchPanelState extends State<_BookSearchPanel> {
     final query = _query.text.trim();
     if (query.isEmpty) return;
     setState(() => _replacing = true);
+    await widget.library.ensureContentsLoaded();
     final scope = widget.scopeNotebookId;
     try {
       final total = await replaceAllInBook(

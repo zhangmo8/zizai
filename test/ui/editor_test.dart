@@ -1236,7 +1236,10 @@ void main() {
     );
     await tester.pump();
     expect(
-      find.descendant(of: dialog, matching: find.text('写作设置')),
+      find.descendant(
+        of: dialog,
+        matching: find.text('写作设置', findRichText: true),
+      ),
       findsOneWidget,
     );
     expect(

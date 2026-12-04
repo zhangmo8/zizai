@@ -16,9 +16,11 @@ import 'state/library_controller.dart';
 import 'state/mcp_controller.dart';
 import 'state/settings_controller.dart';
 import 'ui/library_home.dart';
+import 'ui/motion.dart';
 import 'ui/shell.dart';
 import 'ui/theme/incipit_palette.dart';
 import 'ui/zz.dart' show showZzToast;
+import 'util/platform.dart' show isMacOS, isRunningInFlutterTest;
 
 /// 应用门控：有当前笔记本 → 单书工作区 Shell；否则 → 笔记本管理层 LibraryHome。
 ///
@@ -92,26 +94,43 @@ class _AppGateState extends State<_AppGate> {
     return ListenableBuilder(
       listenable: widget.library,
       builder: (context, _) {
-        if (widget.library.currentNotebook != null) {
-          return Shell(
-            library: widget.library,
-            settings: widget.settings,
-            journal: widget.journal,
-            logger: widget.logger,
-            backup: widget.backup,
-            updateChecker: widget.updateChecker,
-            snapshots: widget.snapshots,
-            mcp: widget.mcp,
-          );
-        }
-        return LibraryHome(
-          library: widget.library,
-          settings: widget.settings,
-          journal: widget.journal,
-          logger: widget.logger,
-          backup: widget.backup,
-          updateChecker: widget.updateChecker,
-          mcp: widget.mcp,
+        final hasNotebook = widget.library.currentNotebook != null;
+        // 入页淡入 + 轻微上移；不用 AnimatedSwitcher 交错淡出——来回快速切换
+        // 会同时留下两棵同 key 的子树（重复 LibraryHome/Shell）。
+        return TweenAnimationBuilder<double>(
+          key: ValueKey(hasNotebook),
+          tween: Tween<double>(begin: 0, end: 1),
+          duration: ZzMotion.slow,
+          curve: ZzMotion.curve,
+          builder: (context, t, child) => Opacity(
+            opacity: t,
+            child: Transform.translate(
+              offset: Offset(0, (1 - t) * 8),
+              child: child,
+            ),
+          ),
+          child: hasNotebook
+              ? Shell(
+                  key: const ValueKey('shell'),
+                  library: widget.library,
+                  settings: widget.settings,
+                  journal: widget.journal,
+                  logger: widget.logger,
+                  backup: widget.backup,
+                  updateChecker: widget.updateChecker,
+                  snapshots: widget.snapshots,
+                  mcp: widget.mcp,
+                )
+              : LibraryHome(
+                  key: const ValueKey('library'),
+                  library: widget.library,
+                  settings: widget.settings,
+                  journal: widget.journal,
+                  logger: widget.logger,
+                  backup: widget.backup,
+                  updateChecker: widget.updateChecker,
+                  mcp: widget.mcp,
+                ),
         );
       },
     );
@@ -245,7 +264,8 @@ abstract final class AppTheme {
       dividerColor: p.borderDefault,
       extensions: [_appColorsOf(p)],
       splashFactory: NoSplash.splashFactory,
-      highlightColor: Colors.transparent,
+      // 无涟漪，但按下要有 12% 墨反馈（design.md §2.2）。
+      highlightColor: pressed,
       hoverColor: hover,
       focusColor: family.foreground.withValues(alpha: 0.12),
       // 选区取强调色家族的浅底；光标用可读的 foreground。
@@ -388,6 +408,9 @@ class ZiZaiApp extends StatelessWidget {
           theme: AppTheme.light(accent: accent),
           darkTheme: AppTheme.dark(accent: accent),
           themeMode: settings.themeMode,
+          // macOS 无边框整窗：内容铺到标题栏下方，顶部留出红黄绿按钮的高度。
+          builder: (context, child) =>
+              _MacWindowChrome(child: child ?? const SizedBox.shrink()),
           home: _AppGate(
             library: library,
             settings: settings,
@@ -400,6 +423,27 @@ class ZiZaiApp extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// macOS 窗口 chrome：主窗口开启了 `fullSizeContentView`（见
+/// macos/Runner/MainFlutterWindow.swift），Flutter 内容会铺到标题栏区域。
+/// 这里只负责在顶部让出红黄绿按钮的高度；拖动/双击缩放仍由原生标题栏处理。
+class _MacWindowChrome extends StatelessWidget {
+  const _MacWindowChrome({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isMacOS || isRunningInFlutterTest) return child;
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 30),
+        child: child,
+      ),
     );
   }
 }

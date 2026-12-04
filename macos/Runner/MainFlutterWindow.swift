@@ -8,6 +8,17 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    // 无边框整窗：内容一直铺到标题栏区域，红黄绿按钮浮在内容上。
+    // Flutter 侧在顶部让出 30pt（app.dart `_MacWindowChrome`）。
+    titlebarAppearsTransparent = true
+    titleVisibility = .hidden
+    if #available(macOS 11.0, *) {
+      titlebarSeparatorStyle = .none
+    }
+    styleMask.insert(.fullSizeContentView)
+    minSize = NSSize(width: 960, height: 620)
+    backgroundColor = NSColor.windowBackgroundColor
+
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     let openPathChannel = FlutterMethodChannel(

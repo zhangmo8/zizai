@@ -79,13 +79,17 @@ void main() {
     await db.close();
   });
 
-  test('恢复导入：往返后数据一致（含分卷/状态/备注，含删除的本地键不复原）', () async {
+  test('恢复导入：往返后数据一致（分卷/状态/备注；设备本地键保留）', () async {
     final db = await seed();
     final snap = await buildSnapshot(db, deviceId: 'dev-1');
     await db.close();
 
     final target = await openDb('target');
     await target.createNotebook('本地临时'); // 恢复前先有脏数据
+    // 本机凭据/设备配置：不随恢复被冲掉；普通设置则被快照整体替换。
+    await target.setSetting('sync.token', 'device-token');
+    await target.setSetting('backup.secretKey', 'device-key');
+    await target.setSetting('targetOnly', 'x');
     final result =
         await importSnapshot(target, jsonEncode(snap), dbPath: '');
     expect(result.notebooks, 1);
@@ -102,9 +106,10 @@ void main() {
     expect(docs.single.status, DocumentStatus.done);
     expect(docs.single.notes, '本章备注：思乡');
     final settings = await target.allSettings();
-    expect(settings['theme'], 'dark');
-    expect(settings.containsKey('sync.token'), isFalse);
-    // 恢复后本地原 settings 表被清空重建（theme 来自快照）
+    expect(settings['theme'], 'dark'); // 快照域设置被替换
+    expect(settings['targetOnly'], isNull); // 快照域外的旧键被清掉
+    expect(settings['sync.token'], 'device-token'); // 本机凭据保留
+    expect(settings['backup.secretKey'], 'device-key');
     await target.close();
   });
 

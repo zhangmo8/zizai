@@ -9,6 +9,7 @@ import 'package:flutter/services.dart'
     show KeyDownEvent, LogicalKeyboardKey;
 
 import '../app.dart' show appColorsOf;
+import 'motion.dart';
 
 // ── 下拉选择（替代 CupertinoActionSheet 选择器）──────────────
 
@@ -801,6 +802,7 @@ class _HoverBox extends StatefulWidget {
 
 class _HoverBoxState extends State<_HoverBox> {
   bool _hover = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -811,12 +813,20 @@ class _HoverBoxState extends State<_HoverBox> {
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 100),
+          duration: ZzMotion.fast,
+          curve: ZzMotion.curve,
           padding: widget.padding,
           decoration: BoxDecoration(
-            color: _hover ? appColors.surfaceHover : Colors.transparent,
+            color: _pressed
+                ? appColors.rowSelected
+                : _hover
+                ? appColors.surfaceHover
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(widget.borderRadius),
           ),
           child: widget.child,

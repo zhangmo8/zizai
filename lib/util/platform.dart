@@ -23,5 +23,12 @@ bool get isWindows => !kIsWeb && Platform.isWindows;
 /// 是否为 Android。
 bool get isAndroidPlatform => !kIsWeb && Platform.isAndroid;
 
+/// 是否运行在 `flutter test` 中。
+///
+/// 仅真机/真桌面生效的窗口 chrome 偏移（如 macOS 无边框标题栏留白）需要
+/// 在测试里跳过，否则所有布局断言都会被整体下移。
+bool get isRunningInFlutterTest =>
+    Platform.environment.containsKey('FLUTTER_TEST');
+
 /// 是否为 Linux。
 bool get isLinuxPlatform => !kIsWeb && Platform.isLinux;

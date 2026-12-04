@@ -160,10 +160,14 @@ void main() {
 
   test('写操作成功后触发 onWrite（create/append），读操作不触发', () async {
     var writes = 0;
+    final writtenIds = <String>[];
     final withHook = buildZizaiMcpTools(
       db,
       snapshots: snapshots,
-      onWrite: () async => writes++,
+      onWrite: (documentId) async {
+        writes++;
+        writtenIds.add(documentId);
+      },
     );
     Future<void> run(String name, Map<String, Object?> args) async {
       final tool = withHook.firstWhere((t) => t.name == name);
@@ -187,5 +191,24 @@ void main() {
       'content': '续写。',
     });
     expect(writes, 2); // 追章触发刷新
+    expect(writtenIds.last, docId); // 回调携带被写章节 id
+  });
+
+  test('append 前先触发 beforeWrite（冲刷编辑器缓冲）', () async {
+    var flushed = 0;
+    final withHook = buildZizaiMcpTools(
+      db,
+      beforeWrite: () async => flushed++,
+    );
+    final (nbId, docId) = await seedBook(docs: 1);
+    await withHook
+        .firstWhere((t) => t.name == 'append_document')
+        .handler({'documentId': docId, 'content': '续写。'});
+    expect(flushed, 1);
+    // 建章不改已有章节，不需要冲刷缓冲。
+    await withHook
+        .firstWhere((t) => t.name == 'create_document')
+        .handler({'notebookId': nbId, 'title': '新章'});
+    expect(flushed, 1);
   });
 }

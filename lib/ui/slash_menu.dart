@@ -202,6 +202,7 @@ class _SlashMenuItem extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return MouseRegion(
+      cursor: SystemMouseCursors.click,
       onEnter: (_) => onHover(),
       child: GestureDetector(
         // Quill 编辑器持有焦点；用 onTapDown 抢在焦点系统之前应用命令。

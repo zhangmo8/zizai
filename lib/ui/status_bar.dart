@@ -40,6 +40,7 @@ class _StatusBarState extends State<StatusBar> {
   void initState() {
     super.initState();
     widget.library.savedAt.addListener(_onSaved);
+    widget.library.todayDeltaListenable.addListener(_onTodayDelta);
   }
 
   @override
@@ -48,14 +49,21 @@ class _StatusBarState extends State<StatusBar> {
     if (oldWidget.library != widget.library) {
       oldWidget.library.savedAt.removeListener(_onSaved);
       widget.library.savedAt.addListener(_onSaved);
+      oldWidget.library.todayDeltaListenable.removeListener(_onTodayDelta);
+      widget.library.todayDeltaListenable.addListener(_onTodayDelta);
     }
   }
 
   @override
   void dispose() {
     widget.library.savedAt.removeListener(_onSaved);
+    widget.library.todayDeltaListenable.removeListener(_onTodayDelta);
     _flashTimer?.cancel();
     super.dispose();
+  }
+
+  void _onTodayDelta() {
+    if (mounted) setState(() {});
   }
 
   void _onSaved() {
@@ -108,7 +116,7 @@ class _StatusBarState extends State<StatusBar> {
     final progress = (delta / goal.words).clamp(0.0, 1.0);
 
     return GlassSurface(
-      color: appColorsOf(context).page,
+      color: appColorsOf(context).sidebar,
       padding: const EdgeInsets.symmetric(horizontal: 18),
       border: Border(top: BorderSide(color: colors.outline)),
       child: SizedBox(

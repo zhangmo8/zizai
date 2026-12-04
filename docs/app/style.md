@@ -92,11 +92,15 @@ Status: Deprecated
 
 ## 7. 动效
 
+统一 token（`lib/ui/motion.dart`）：`ZzMotion.fast` 120ms / `base` 160ms /
+`slow` 200ms，曲线 easeOutCubic（出场 easeInCubic）。
+
 | 动作 | 时长/曲线 | 说明 |
 |---|---|---|
-| hover/点击反馈 | 80–120ms ease-out | 底色淡入（无 Ink 水波纹） |
-| 上下文工具栏/浮层出现 | 100ms ease-out | 从选中点淡入上浮 |
-| 抽屉/对话框出入 | 200ms ease-out | 位移动画 |
+| hover/点击反馈 | 120ms ease-out（fast） | 底色淡入（无 Ink 水波纹） |
+| 上下文工具栏/浮层出现 | 160ms ease-out（base） | 从选中点淡入上浮 |
+| 抽屉/对话框出入 | 200ms ease-out（slow） | 位移/缩放 0.98→1 |
+| 页面切换（书架 ↔ 工作区） | 200ms ease-out（slow） | 入页淡入 + 8pt 上移 |
 | 状态栏提示（已保存） | 淡入 150ms，停留 1s，淡出 300ms | 只动透明度 |
 | 沉浸模式进出 | 200ms ease-out | 内容区放大 + chrome 淡出 |
 

@@ -33,9 +33,10 @@ Status: Draft（v1：橙瓜码字）
 - 过滤 `is_deleted`；孤儿卷跳过；指向已删卷的章节归为未归卷。
 - 内容转换：纯文本 → 每行一段（去行首 `\t`）→ 单个 Delta op；字数用字在 `wordCount`
   对纯文本重算（与字在统计口径一致）。
-- 批量入库：`Db.importExternal` 单事务追加插入，**不动 stats**（外部导入不是今日新增）、
-  不触发 onMutation；新笔记本 position 追加在现有库末尾。
-- UI 入口：设置 → 数据 → 导入 → 从橙瓜码字导入（选择 `<uid>.db`），完成后刷新书架。
+- 批量入库：`Db.importExternal` 单事务追加插入，**不动 stats**（外部导入不是今日新增）；
+  新笔记本 position 追加在现有库末尾。
+- UI 入口：设置 → 数据 → 导入 → 从橙瓜码字导入（选择 `<uid>.db`），完成后刷新书架
+  （`library.refreshTree()` 会作废正文缓存，下次搜索/导出按需补载）。
 
 ### 测试
 

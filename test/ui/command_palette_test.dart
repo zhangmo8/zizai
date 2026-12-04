@@ -7,7 +7,10 @@ import 'package:zi_zai/ui/command_palette.dart';
 void main() {
   final calls = <String>[];
 
-  setUp(calls.clear);
+  setUp(() {
+    calls.clear();
+    resetZzRecentCommands();
+  });
 
   List<ZzCommand> commands() => [
     ZzCommand(
@@ -52,8 +55,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder inDialog(String text) =>
-      find.descendant(of: find.byType(Dialog), matching: find.text(text));
+  Finder inDialog(String text) => find.descendant(
+    of: find.byType(Dialog),
+    matching: find.text(text, findRichText: true),
+  );
 
   testWidgets('输入过滤 → Enter 执行选中项', (tester) async {
     await open(tester);

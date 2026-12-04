@@ -16,6 +16,7 @@ class ZizaiMcpServer {
   ZizaiMcpServer({
     required this.db,
     this.snapshots,
+    this.beforeWrite,
     this.onWrite,
     this.logger,
     this.port = 8765,
@@ -24,8 +25,11 @@ class ZizaiMcpServer {
   final Db db;
   final SnapshotHistory? snapshots;
 
-  /// 写操作成功后回调（刷新 UI 目录树，见 mcp_tools.dart）。
-  final Future<void> Function()? onWrite;
+  /// 改动已有章节前回调（冲刷编辑器缓冲，见 mcp_tools.dart）。
+  final Future<void> Function()? beforeWrite;
+
+  /// 写操作成功后回调，携带章节 id（刷新目录树 + 编辑器重载）。
+  final Future<void> Function(String documentId)? onWrite;
 
   /// 诊断日志（可选）：工具调用与失败入日志。
   final AppLogger? logger;
@@ -76,6 +80,7 @@ class ZizaiMcpServer {
     for (final tool in buildZizaiMcpTools(
       db,
       snapshots: snapshots,
+      beforeWrite: beforeWrite,
       onWrite: onWrite,
     )) {
       server.registerTool(

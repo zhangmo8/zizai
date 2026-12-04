@@ -82,11 +82,15 @@ Future<void> main() async {
 
   // 本地 MCP 服务：设置里开启后在 127.0.0.1 起服务，供其他 AI agent
   // 读写你的书（仅回环可访问）；init 会读持久化配置并自动恢复。
-  // onWrite：agent 建章/追章后刷新目录树，书架与侧边栏即时可见。
+  // beforeWrite：追章前先冲刷编辑器缓冲，避免 agent 读到旧正文；
+  // onWrite：写后刷新目录树，并让编辑器重载被外部改写的当前章。
   final mcp = McpController(
     db,
     snapshots: snapshots,
-    onWrite: library.refreshTree,
+    beforeWrite: () async {
+      await library.beforeSwitchSave?.call();
+    },
+    onWrite: library.handleExternalWrite,
     logger: logger,
   );
   await mcp.init();
@@ -112,11 +116,7 @@ Future<void> main() async {
     );
   }
   if (lastVersion != appVersion) {
-    await db.setSetting(
-      'diagnostics.lastAppVersion',
-      appVersion,
-      syncDirty: false,
-    );
+    await db.setSetting('diagnostics.lastAppVersion', appVersion);
   }
   final dbSchema = await db.schemaVersion();
   final updatesDir = Directory('${dir.path}${Platform.pathSeparator}updates');

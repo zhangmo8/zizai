@@ -29,6 +29,7 @@ import 'book_settings.dart';
 import 'command_palette.dart';
 import 'editor.dart';
 import 'glass.dart';
+import 'motion.dart';
 import 'settings_view.dart';
 import 'sidebar.dart';
 import 'word_distribution_dialog.dart';
@@ -277,6 +278,17 @@ class _ShellState extends State<Shell> {
           keywords: const ['back', 'library', '书架'],
           onSelect: () => unawaited(_goBack()),
         ),
+        // 章节跳转：标题直接参与检索，命令面板兼职「快速切章」。
+        if (nb != null)
+          for (final doc in widget.library.documentsOf(nb.id))
+            ZzCommand(
+              id: 'doc-${doc.id}',
+              label: doc.title,
+              icon: Icons.article_outlined,
+              section: '章节',
+              keywords: const ['chapter', 'zhangjie', '章节'],
+              onSelect: () => unawaited(widget.library.switchDocument(doc.id)),
+            ),
       ]);
     } finally {
       _paletteOpen = false;
@@ -442,20 +454,30 @@ class _ShellState extends State<Shell> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_sidebarVisible && !_focusMode) ...[
-                      SizedBox(
-                        width: _desktopSidebarWidth,
-                        child: GlassSurface(
-                          color: appColors.sidebar,
-                          border: Border(
-                            right: BorderSide(
-                              color: Theme.of(context).colorScheme.outline,
-                            ),
-                          ),
-                          child: sidebar,
-                        ),
-                      ),
-                    ],
+                    // 显隐用宽度过渡（不硬切）；收起后整体移出树，避免隐藏内容
+                    // 仍被焦点/读屏/测试命中。
+                    AnimatedSize(
+                      duration: ZzMotion.slow,
+                      curve: ZzMotion.curve,
+                      alignment: Alignment.centerLeft,
+                      clipBehavior: Clip.hardEdge,
+                      child: _sidebarVisible && !_focusMode
+                          ? SizedBox(
+                              width: _desktopSidebarWidth,
+                              child: GlassSurface(
+                                color: appColors.sidebar,
+                                border: Border(
+                                  right: BorderSide(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.outline,
+                                  ),
+                                ),
+                                child: sidebar,
+                              ),
+                            )
+                          : const SizedBox(width: 0),
+                    ),
                     Expanded(child: editor),
                   ],
                 ),

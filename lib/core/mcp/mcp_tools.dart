@@ -42,19 +42,22 @@ class ZizaiMcpTool {
 
 /// 组装字在的 6 个 MCP 工具（绑定到某个 Db 实例）。
 ///
-/// [onWrite] 在有写操作成功（建章/追章）后回调，供上层刷新 UI 目录树——
-/// MCP 直接写 Db，不刷新的话书架/侧边栏看不到新内容。
+/// [beforeWrite] 在改动**已有章节**前回调：上层先冲刷编辑器缓冲，避免
+/// agent 读到旧正文、或 UI 缓冲事后覆盖外部写入。
+/// [onWrite] 在写操作成功（建章/追章）后回调，携带章节 id，供上层刷新
+/// 目录树并让编辑器重载被外部改写的当前章。
 List<ZizaiMcpTool> buildZizaiMcpTools(
   Db db, {
   SnapshotHistory? snapshots,
-  Future<void> Function()? onWrite,
+  Future<void> Function()? beforeWrite,
+  Future<void> Function(String documentId)? onWrite,
 }) => [
   _listNotebooks(db),
   _listDocuments(db),
   _readDocument(db),
   _searchDocuments(db),
   _createDocument(db, onWrite),
-  _appendDocument(db, snapshots, onWrite),
+  _appendDocument(db, snapshots, beforeWrite, onWrite),
 ];
 
 /// 纯文本 → Quill Delta JSON。空文本用标准空 delta。
@@ -204,7 +207,10 @@ ZizaiMcpTool _searchDocuments(Db db) {
   );
 }
 
-ZizaiMcpTool _createDocument(Db db, Future<void> Function()? onWrite) {
+ZizaiMcpTool _createDocument(
+  Db db,
+  Future<void> Function(String documentId)? onWrite,
+) {
   return ZizaiMcpTool(
     name: 'create_document',
     description: '在某本书里新建一个章节，可选附带初始正文（纯文本，段落用换行分隔）。',
@@ -230,7 +236,7 @@ ZizaiMcpTool _createDocument(Db db, Future<void> Function()? onWrite) {
         title: title,
         content: content,
       );
-      await onWrite?.call(); // 刷新 UI 目录树
+      await onWrite?.call(doc.id); // 刷新 UI 目录树
       return ZizaiMcpResult(
         _json({
           'documentId': doc.id,
@@ -245,7 +251,8 @@ ZizaiMcpTool _createDocument(Db db, Future<void> Function()? onWrite) {
 ZizaiMcpTool _appendDocument(
   Db db,
   SnapshotHistory? snapshots,
-  Future<void> Function()? onWrite,
+  Future<void> Function()? beforeWrite,
+  Future<void> Function(String documentId)? onWrite,
 ) {
   return ZizaiMcpTool(
     name: 'append_document',
@@ -264,6 +271,8 @@ ZizaiMcpTool _appendDocument(
       if (documentId.isEmpty || text.isEmpty) {
         return const ZizaiMcpResult('缺少 documentId/content', isError: true);
       }
+      // 先把编辑器里未落库的缓冲写回，否则下面读到旧正文会丢掉本地输入。
+      await beforeWrite?.call();
       final doc = await db.getDocument(documentId);
       if (doc == null) {
         return ZizaiMcpResult('找不到章节 $documentId', isError: true);
@@ -284,7 +293,7 @@ ZizaiMcpTool _appendDocument(
         title: doc.title,
         content: jsonEncode(newDelta),
       );
-      await onWrite?.call(); // 刷新 UI 目录树（字数/最新内容）
+      await onWrite?.call(documentId); // 刷新 UI 目录树并让编辑器重载本章
       return ZizaiMcpResult(
         _json({
           'documentId': documentId,

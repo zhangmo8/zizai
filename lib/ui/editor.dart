@@ -34,14 +34,17 @@ import '../state/settings_controller.dart';
 import '../util/debounce.dart';
 import '../util/ime_state.dart';
 import '../util/platform.dart';
+import 'book_flight.dart';
 import 'find_bar.dart';
 import 'focus_view.dart';
 import 'glass.dart';
+import 'motion.dart';
 import 'notes_panel.dart';
 import 'outline_panel.dart';
 import 'slash_menu.dart';
 import 'snapshot_panel.dart';
 import 'status_bar.dart';
+import 'typography.dart';
 import 'zz.dart';
 
 const int _autoSaveDebounceMs = 1000;
@@ -287,6 +290,7 @@ class _EditorViewState extends State<EditorView> {
     _scroll.addListener(_onEditorScrolled);
     _focusNode.addListener(_onFocusChanged);
     widget.library.addListener(_onLibraryChanged);
+    widget.library.externalWrite.addListener(_onExternalWrite);
     widget.settings.addListener(_onSettingsChanged);
     _indentSetting = _indentEnabled();
     widget.toolbarDismissTick?.addListener(_onDismissToolbar);
@@ -325,6 +329,36 @@ class _EditorViewState extends State<EditorView> {
       _closeFind(refocusEditor: false);
       _refreshOutline();
     }
+  }
+
+  /// 外部写入（MCP 追章）后按库内容重载当前章：id 不变，普通刷新不会触发。
+  ///
+  /// 写入钩子已在落库前冲刷本地缓冲，这里以库为准；保留光标并夹到新正文内。
+  void _onExternalWrite() {
+    final event = widget.library.externalWrite.value;
+    final doc = widget.library.currentDocument;
+    if (event == null || doc == null) return;
+    if (event.documentId != doc.id || doc.id != _loadedDocumentId) return;
+    final selection = _quill.selection;
+    final offset = selection.isValid ? selection.extentOffset : 0;
+    _saveDebounce.cancel();
+    _journalDebounce.cancel();
+    _notesDebounce.cancel();
+    _wordsDebounce.cancel();
+    _closeSlash();
+    final next = _loadContent(doc.content);
+    _swapDocument(
+      next,
+      restoreSelection: TextSelection.collapsed(
+        offset: offset.clamp(0, math.max(0, next.length - 1)).toInt(),
+      ),
+    );
+    _lastSavedContent = doc.content;
+    _pendingWrittenWords = 0;
+    _lastObservedWords = _countWords();
+    widget.library.reportLiveWords(doc.words);
+    _refreshOutline();
+    if (_findOpen) _recomputeMatches(select: false);
   }
 
   /// 设置变化：行首缩进开关翻转时，内存文档整体注入/剥离缩进。
@@ -396,6 +430,7 @@ class _EditorViewState extends State<EditorView> {
     }
     _scroll.dispose();
     widget.library.removeListener(_onLibraryChanged);
+    widget.library.externalWrite.removeListener(_onExternalWrite);
     widget.settings.removeListener(_onSettingsChanged);
     _saveDebounce.cancel();
     _journalDebounce.cancel();
@@ -1836,14 +1871,19 @@ class _EditorViewState extends State<EditorView> {
             Expanded(
               child: ColoredBox(
                 color: appColorsOf(context).page,
-                child: FocusView(
-                  focusMode: focusMode,
-                  onExit: widget.onToggleFocusMode,
-                  liveWords: widget.library.liveWords,
-                  fallbackWords: doc?.words ?? 0,
-                  todayDelta: widget.library.todayDelta,
-                  dailyGoal: goal.words,
-                  goalEnabled: goal.enabled,
+                // 今日增量走独立 notifier：自动保存不再重建整壳。
+                child: ValueListenableBuilder<int>(
+                  valueListenable: widget.library.todayDeltaListenable,
+                  builder: (context, todayDelta, child) => FocusView(
+                    focusMode: focusMode,
+                    onExit: widget.onToggleFocusMode,
+                    liveWords: widget.library.liveWords,
+                    fallbackWords: doc?.words ?? 0,
+                    todayDelta: todayDelta,
+                    dailyGoal: goal.words,
+                    goalEnabled: goal.enabled,
+                    child: child!,
+                  ),
                   child: _buildEditorArea(s, colors),
                 ),
               ),
@@ -2055,22 +2095,39 @@ class _EditorViewState extends State<EditorView> {
               onEnter: (_) => setState(() => _outlineHoverVisible = true),
             ),
           ),
-        if (hoverOutlineAvailable && _outlineHoverVisible)
+        // 悬浮大纲：常驻构建，靠 slide + fade 进出（收起时忽略指针）。
+        if (hoverOutlineAvailable)
           Positioned(
             right: 0,
             top: 8,
             bottom: 8,
-            child: MouseRegion(
-              onExit: (_) => setState(() => _outlineHoverVisible = false),
-              child: GlassSurface(
-                radius: 8,
-                shadow: true,
-                color: appColors.surfaceRaised,
-                border: Border.all(color: colors.outline),
-                child: OutlinePanel(
-                  entries: _outlineEntries,
-                  activeIndex: _outlineActive,
-                  onJump: _jumpToOutline,
+            child: IgnorePointer(
+              ignoring: !_outlineHoverVisible,
+              child: AnimatedSlide(
+                offset: _outlineHoverVisible
+                    ? Offset.zero
+                    : const Offset(0.04, 0),
+                duration: ZzMotion.base,
+                curve: ZzMotion.curve,
+                child: AnimatedOpacity(
+                  opacity: _outlineHoverVisible ? 1 : 0,
+                  duration: ZzMotion.base,
+                  curve: ZzMotion.curve,
+                  child: MouseRegion(
+                    onExit: (_) =>
+                        setState(() => _outlineHoverVisible = false),
+                    child: GlassSurface(
+                      radius: 8,
+                      shadow: true,
+                      color: appColors.surfaceRaised,
+                      border: Border.all(color: colors.outline),
+                      child: OutlinePanel(
+                        entries: _outlineEntries,
+                        activeIndex: _outlineActive,
+                        onJump: _jumpToOutline,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -2081,27 +2138,50 @@ class _EditorViewState extends State<EditorView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(child: editorStack),
-        if (showDockedOutline)
-          DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(left: BorderSide(color: colors.outline)),
-            ),
-            child: OutlinePanel(
-              entries: _outlineEntries,
-              activeIndex: _outlineActive,
-              onJump: _jumpToOutline,
-            ),
-          ),
-        if (showDockedNotes)
-          DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(left: BorderSide(color: colors.outline)),
-            ),
-            child: NotesPanel(
-              notes: doc.notes,
-              onChanged: _onNotesChanged,
-            ),
-          ),
+        // 常驻大纲/备注：宽度过渡收放；收起后整体移出树。
+        AnimatedSize(
+          duration: ZzMotion.slow,
+          curve: ZzMotion.curve,
+          alignment: Alignment.centerLeft,
+          clipBehavior: Clip.hardEdge,
+          child: showDockedOutline
+              ? SizedBox(
+                  width: OutlinePanel.width,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: appColors.sidebar,
+                      border: Border(left: BorderSide(color: colors.outline)),
+                    ),
+                    child: OutlinePanel(
+                      entries: _outlineEntries,
+                      activeIndex: _outlineActive,
+                      onJump: _jumpToOutline,
+                    ),
+                  ),
+                )
+              : const SizedBox(width: 0),
+        ),
+        AnimatedSize(
+          duration: ZzMotion.slow,
+          curve: ZzMotion.curve,
+          alignment: Alignment.centerLeft,
+          clipBehavior: Clip.hardEdge,
+          child: showDockedNotes
+              ? SizedBox(
+                  width: NotesPanel.width,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: appColors.sidebar,
+                      border: Border(left: BorderSide(color: colors.outline)),
+                    ),
+                    child: NotesPanel(
+                      notes: doc.notes,
+                      onChanged: _onNotesChanged,
+                    ),
+                  ),
+                )
+              : const SizedBox(width: 0),
+        ),
       ],
     );
   }
@@ -2121,9 +2201,14 @@ class _EditorViewState extends State<EditorView> {
     );
     TextStyle header(double size) => base.copyWith(
       fontSize: size,
-      height: 1.25,
+      height: 1.2,
       fontWeight: FontWeight.w700,
-      letterSpacing: -0.45,
+      letterSpacing: 0.2,
+      // 标题走衬线（用户显式选字体时尊重用户设置），正文保持无衬线。
+      fontFamily: s.fontFamily.isEmpty ? 'Songti SC' : s.fontFamily,
+      fontFamilyFallback: s.fontFamily.isEmpty
+          ? const ['SimSun', 'Noto Serif CJK SC', 'serif']
+          : null,
     );
     final mono = base.copyWith(
       fontSize: s.fontSize - 1.5,
@@ -2273,7 +2358,7 @@ class _EditorHeader extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return GlassSurface(
-      color: appColors.page,
+      color: appColors.sidebar,
       border: Border(bottom: BorderSide(color: colors.outline)),
       child: SizedBox(
         height: 46,
@@ -2320,10 +2405,13 @@ class _EditorHeader extends StatelessWidget {
                           Flexible(
                             child: Text(
                               notebookName!,
+                              key: zzEditorNotebookTitleKey,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
+                              style: zzSerifText(
+                                13,
+                                weight: FontWeight.w500,
+                                letterSpacing: 0.2,
                                 color: colors.onSurfaceVariant,
                               ),
                             ),
@@ -2518,6 +2606,7 @@ class _EditableHeaderTitleState extends State<_EditableHeaderTitle> {
         message: '编辑标题',
         child: InkWell(
           borderRadius: BorderRadius.circular(4),
+          mouseCursor: SystemMouseCursors.click,
           onTap: _begin,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -2641,6 +2730,7 @@ class _FormatButtons extends StatelessWidget {
         message: tooltip,
         child: InkWell(
           borderRadius: BorderRadius.circular(4),
+          mouseCursor: SystemMouseCursors.click,
           onTap: enabled ? onTap : null,
           child: Container(
             width: 30,
@@ -2676,6 +2766,7 @@ class _FormatButtons extends StatelessWidget {
         message: tooltip,
         child: InkWell(
           borderRadius: BorderRadius.circular(4),
+          mouseCursor: SystemMouseCursors.click,
           onTap: onTap,
           child: Container(
             // 与图标按钮同尺寸（30×30），保证标题按钮与图标按钮视觉密度一致。
@@ -2862,7 +2953,7 @@ class _FormatToolbar extends StatelessWidget {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: appColors.page,
+        color: appColors.sidebar,
         border: Border(bottom: BorderSide(color: colors.outline)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
@@ -3026,6 +3117,7 @@ class _ExitButtonState extends State<_ExitButton> {
         onExit: (_) => setState(() => _hover = false),
         child: InkWell(
           borderRadius: BorderRadius.circular(4),
+          mouseCursor: SystemMouseCursors.click,
           onTap: widget.onExit,
           child: Container(
             height: 28,

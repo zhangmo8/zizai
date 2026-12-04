@@ -542,6 +542,7 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         const SizedBox(width: 6),
         InkWell(
+          mouseCursor: SystemMouseCursors.click,
           onTap: () {
             Clipboard.setData(ClipboardData(text: url));
             showZzToast(context, '地址已复制');
@@ -652,6 +653,7 @@ class _SettingsViewState extends State<SettingsView> {
             child: InkWell(
               key: ValueKey('accent-${accent.name}'),
               borderRadius: BorderRadius.circular(12),
+              mouseCursor: SystemMouseCursors.click,
               onTap: () => _update(_s.copyWith(accent: accent.name)),
               child: Container(
                 width: 22,
@@ -890,11 +892,19 @@ class _SettingsViewState extends State<SettingsView> {
     showZzToast(context, ok ? '备份已上传' : '备份失败，请稍后重试', error: !ok);
   }
 
-  /// 恢复后的固定收尾：刷新库与设置控制器（顺序不可换，先库后设置）。
+  /// 恢复后的固定收尾：先重建库（整库已替换、内容缓存作废），再退出单书
+  /// 工作区（旧书/旧章可能已不存在），最后刷新设置与备份配置。
   /// 云端/本地恢复两条管线共用。
   Future<void> _reloadAfterRestore() async {
     await widget.library.restore();
+    await widget.library.closeNotebook();
     await widget.settings.load();
+    await widget.backup?.reloadConfig();
+  }
+
+  /// 恢复是整库替换：先把编辑器缓冲落库，避免恢复后被旧缓冲反向覆盖。
+  Future<void> _flushBeforeRestore() async {
+    await widget.library.beforeSwitchSave?.call();
   }
 
   /// 下载恢复会覆盖本地数据 → 二次确认；恢复后刷新库与设置控制器。
@@ -909,6 +919,7 @@ class _SettingsViewState extends State<SettingsView> {
       danger: true,
     );
     if (!confirmed || !mounted) return;
+    await _flushBeforeRestore();
     final ok = await widget.backup!.download();
     if (ok && mounted) {
       await _reloadAfterRestore();
@@ -984,6 +995,7 @@ class _SettingsViewState extends State<SettingsView> {
     );
     if (!confirmed || !mounted) return;
     try {
+      await _flushBeforeRestore();
       final result = await widget.backup!.restoreFromFile(loc.path);
       await _reloadAfterRestore();
       if (mounted) {
@@ -1516,6 +1528,7 @@ class _SettingsNavItemState extends State<_SettingsNavItem> {
       onExit: (_) => setState(() => _hovered = false),
       child: InkWell(
         borderRadius: BorderRadius.circular(4),
+        mouseCursor: SystemMouseCursors.click,
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 100),
@@ -1583,6 +1596,7 @@ class _MobileSettingsNav extends StatelessWidget {
           final active = category == selected;
           return InkWell(
             borderRadius: BorderRadius.circular(4),
+            mouseCursor: SystemMouseCursors.click,
             onTap: () => onSelected(category),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 100),

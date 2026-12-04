@@ -114,6 +114,8 @@ class _BookExportPanelState extends State<_BookExportPanel> {
   }
 
   Future<void> _export() async {
+    await widget.library.ensureContentsLoaded();
+    if (!mounted) return;
     final notebooks = _notebooks;
     final documents = [
       for (final nb in notebooks) ...widget.library.documentsOf(nb.id),

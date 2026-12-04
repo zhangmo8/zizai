@@ -142,7 +142,6 @@ class BackupManager extends ChangeNotifier {
     db.setSetting(
       'backup.lastSuccessAt',
       lastBackupAt.value!.millisecondsSinceEpoch.toString(),
-      syncDirty: false,
     );
     notifyListeners();
   }

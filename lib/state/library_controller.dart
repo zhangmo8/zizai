@@ -75,11 +75,16 @@ class LibraryController extends ChangeNotifier {
     return total;
   }
 
-  int _todayDelta = 0;
-  int get todayDelta => _todayDelta;
+  /// 今日增量（状态栏/沉浸态订阅）。自动保存频率高，不能靠 [notifyListeners]
+  /// 驱动——那会重建整个 Shell 与侧边栏。
+  final ValueNotifier<int> todayDeltaListenable = ValueNotifier<int>(0);
+  int get todayDelta => todayDeltaListenable.value;
 
   bool _loading = true;
   bool get loading => _loading;
+
+  /// 目录缓存是否已补齐正文（[ensureContentsLoaded] 后为 true）。
+  bool _contentsHydrated = false;
 
   String? _error;
   String? get error => _error;
@@ -98,6 +103,13 @@ class LibraryController extends ChangeNotifier {
   /// 保存成功时刻（状态栏闪「已保存」1s）。
   final ValueNotifier<DateTime?> savedAt = ValueNotifier<DateTime?>(null);
 
+  /// 外部写入事件（MCP 追章改的是库，不经过编辑器缓冲）。
+  ///
+  /// 同一章 id 不变时普通刷新不会重载编辑器；编辑器订阅它按库内容重载，
+  /// 并尽量保留光标。seq 保证连续写入每次都触发。
+  final ValueNotifier<({String documentId, int seq})?> externalWrite =
+      ValueNotifier(null);
+
   /// 写作会话追踪（本次字数/时长/速度）。编辑器上报增量，状态栏订阅显示。
   final WritingSession session = WritingSession();
 
@@ -113,6 +125,9 @@ class LibraryController extends ChangeNotifier {
   Future<void> restore() async {
     _loading = true;
     _error = null;
+    _contentsHydrated = false;
+    // 恢复是整库替换：同 id 的旧缓存正文不可信，直接丢弃。
+    _documentsByNotebook = const {};
     notifyListeners();
     try {
       await _reloadTree();
@@ -193,9 +208,47 @@ class LibraryController extends ChangeNotifier {
   }
 
   /// 手动刷新目录树（分卷数据装载；设置侧创建卷后调用）。
-  Future<void> refreshTree() => _reloadTree();
+  ///
+  /// 内容可能来自外部批量导入（橙瓜等），无法逐条就地更新 → 作废正文缓存，
+  /// 下次搜索/导出前按需补载。
+  Future<void> refreshTree() async {
+    _contentsHydrated = false;
+    await _reloadTree();
+  }
+
+  /// 确保目录缓存里的每章都带正文（全书搜索/整书导出前调用）。
+  ///
+  /// 启动与结构刷新只读元数据，避免把整库正文常驻内存。
+  Future<void> ensureContentsLoaded() async {
+    if (_contentsHydrated) return;
+    // 快路径：编辑过的章已就地缓存正文（空库也直接完成），无需读库。
+    var complete = true;
+    for (final docs in _documentsByNotebook.values) {
+      for (final doc in docs) {
+        if (doc.content.isEmpty) {
+          complete = false;
+          break;
+        }
+      }
+      if (!complete) break;
+    }
+    if (complete) {
+      _contentsHydrated = true;
+      return;
+    }
+    final all = await _db.listAllDocuments();
+    final byId = {for (final doc in all) doc.id: doc};
+    _documentsByNotebook = {
+      for (final entry in _documentsByNotebook.entries)
+        entry.key: [for (final doc in entry.value) byId[doc.id] ?? doc],
+    };
+    _contentsHydrated = true;
+  }
 
   /// 保存当前文档（edit-003 自动保存调用）：返回字数增量并刷新今日增量/快照。
+  ///
+  /// 自动保存是最高频写路径：只就地更新树缓存与今日增量（状态栏自订阅），
+  /// 不 [notifyListeners]，否则整个 Shell/侧边栏随每次击键重建。
   Future<int> saveDocument({
     required String documentId,
     required String title,
@@ -212,10 +265,9 @@ class LibraryController extends ChangeNotifier {
     // 树缓存同步最新内容（全书搜索/整书导出直接读缓存，不能落后于库）。
     if (refreshed != null) _replaceInTree(refreshed);
     // 旧文档的异步保存可能在切换后才完成；禁止它覆盖当前文档。
-    if (_currentDocument?.id == documentId) {
+    if (refreshed != null && _currentDocument?.id == documentId) {
       _currentDocument = refreshed;
       await _refreshTodayDelta();
-      notifyListeners();
     }
     return delta;
   }
@@ -275,6 +327,7 @@ class LibraryController extends ChangeNotifier {
       volumeId: volumeId,
     );
     await _reloadTree();
+    _replaceInTree(doc); // 元数据树不带正文，新章单独补上
     return doc;
   }
 
@@ -388,6 +441,7 @@ class LibraryController extends ChangeNotifier {
   Future<Document> duplicateDocument(String id) async {
     final doc = await _db.duplicateDocument(id);
     await _reloadTree();
+    _replaceInTree(doc);
     return doc;
   }
 
@@ -420,6 +474,10 @@ class LibraryController extends ChangeNotifier {
       newPosition: src.position + 1,
     );
     await _reloadTree();
+    // 拆分直接改了库里的正文（不走 saveDocument），缓存需补回两半。
+    final head = await _db.getDocument(id);
+    if (head != null) _replaceInTree(head);
+    _replaceInTree(newDoc);
     return newDoc;
   }
 
@@ -441,6 +499,9 @@ class LibraryController extends ChangeNotifier {
     );
     await _db.deleteDocument(sourceId);
     await _reloadTree();
+    // 合并直接改了目标章正文（不走 saveDocument），缓存需补回。
+    final mergedDoc = await _db.getDocument(targetId);
+    if (mergedDoc != null) _replaceInTree(mergedDoc);
     if (_currentDocument?.id == sourceId) {
       await switchDocument(targetId);
     }
@@ -463,7 +524,7 @@ class LibraryController extends ChangeNotifier {
     if (cur != null && cur.id == id) {
       _currentDocument = await _db.getDocument(id);
     }
-    // 备注不触发整树重载——只更新缓存中的备注字段。
+    // 备注不触发整树重载——只更新缓存中的备注字段（面板自持输入缓冲）。
     final docs = _documentsByNotebook[cur?.notebookId ?? ''];
     if (docs != null) {
       final index = docs.indexWhere((d) => d.id == id);
@@ -471,7 +532,6 @@ class LibraryController extends ChangeNotifier {
         docs[index] = cur;
       }
     }
-    notifyListeners();
   }
 
   // ── 删除确认（非模态，5s 自动关由 UI 层 Timer 驱动）──────────
@@ -506,12 +566,34 @@ class LibraryController extends ChangeNotifier {
   // ── 内部 ──────────────────────────────────────────────────
 
   Future<void> _reloadTree() async {
-    _notebooks = await _db.listNotebooks();
-    final map = <String, List<Document>>{};
-    final vols = <String, List<Volume>>{};
-    for (final nb in _notebooks) {
-      map[nb.id] = await _db.listDocuments(nb.id);
-      vols[nb.id] = await _db.listVolumes(nb.id);
+    final notebooks = await _db.listNotebooks();
+    _notebooks = notebooks;
+    // 一次取元数据 + 一次取分卷，内存分组；不再逐本 N+1 查询。
+    final metas = await _db.listDocumentMetas();
+    final volumes = await _db.listAllVolumes();
+
+    // 结构刷新保留已按需补载的正文（id 不变则复用）。
+    final cachedContent = <String, String>{};
+    for (final docs in _documentsByNotebook.values) {
+      for (final doc in docs) {
+        if (doc.content.isNotEmpty) cachedContent[doc.id] = doc.content;
+      }
+    }
+
+    final map = <String, List<Document>>{
+      for (final nb in notebooks) nb.id: <Document>[],
+    };
+    for (final meta in metas) {
+      final bucket = map[meta.notebookId];
+      if (bucket == null) continue; // 孤儿章节（理论不发生）不挂树
+      final content = cachedContent[meta.id];
+      bucket.add(content == null ? meta : meta.withContent(content));
+    }
+    final vols = <String, List<Volume>>{
+      for (final nb in notebooks) nb.id: <Volume>[],
+    };
+    for (final vol in volumes) {
+      vols[vol.notebookId]?.add(vol);
     }
     _documentsByNotebook = map;
     _volumesByNotebook = vols;
@@ -527,8 +609,27 @@ class LibraryController extends ChangeNotifier {
   }
 
   Future<void> _refreshTodayDelta() async {
-    _todayDelta = await _db.todayDelta(
+    todayDeltaListenable.value = await _db.todayDelta(
       notebookId: _currentDocument?.notebookId,
+    );
+  }
+
+  /// 外部写入收尾：重读该章 → 更新树与当前文档 → 通知编辑器重载。
+  ///
+  /// [beforeSwitchSave] 已在 MCP 写入前由写钩子冲刷，这里的重载是权威的。
+  Future<void> handleExternalWrite(String documentId) async {
+    final refreshed = await _db.getDocument(documentId);
+    if (refreshed != null) {
+      _replaceInTree(refreshed);
+      if (_currentDocument?.id == documentId) {
+        _currentDocument = refreshed;
+        await _refreshTodayDelta();
+      }
+    }
+    notifyListeners(); // 目录树标题/字数（同章正文变化由 externalWrite 通知编辑器）
+    externalWrite.value = (
+      documentId: documentId,
+      seq: (externalWrite.value?.seq ?? 0) + 1,
     );
   }
 
@@ -541,6 +642,8 @@ class LibraryController extends ChangeNotifier {
   void dispose() {
     savedAt.dispose();
     liveWords.dispose();
+    todayDeltaListenable.dispose();
+    externalWrite.dispose();
     session.dispose();
     super.dispose();
   }

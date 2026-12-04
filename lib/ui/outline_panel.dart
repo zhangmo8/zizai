@@ -30,39 +30,74 @@ class OutlinePanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
-    if (entries.isEmpty) {
-      return SizedBox(
-        width: width,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 20),
-          child: Text(
-            '使用 H1–H3 标题，这里会生成大纲',
+    final header = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+      child: Row(
+        children: [
+          Icon(Icons.toc, size: 14, color: appColors.textTertiary),
+          const SizedBox(width: 6),
+          Text(
+            '大纲',
             style: TextStyle(
               fontSize: 12,
-              height: 1.6,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.4,
               color: appColors.textTertiary,
             ),
           ),
+        ],
+      ),
+    );
+    if (entries.isEmpty) {
+      return SizedBox(
+        width: width,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            header,
+            Divider(height: 1, color: colors.outline),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              child: Text(
+                '使用 H1–H3 标题，这里会生成大纲',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.6,
+                  color: appColors.textTertiary,
+                ),
+              ),
+            ),
+          ],
         ),
       );
     }
     return SizedBox(
       width: width,
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-        itemCount: entries.length,
-        itemBuilder: (context, i) {
-          final entry = entries[i];
-          final active = i == activeIndex;
-          return _OutlineRow(
-            key: ValueKey('outline-$i'),
-            text: entry.text.isEmpty ? '（无标题）' : entry.text,
-            level: entry.level,
-            active: active,
-            accent: colors.primary,
-            onTap: () => onJump(entry),
-          );
-        },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          Divider(height: 1, color: colors.outline),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+              itemCount: entries.length,
+              itemBuilder: (context, i) {
+                final entry = entries[i];
+                final active = i == activeIndex;
+                return _OutlineRow(
+                  key: ValueKey('outline-$i'),
+                  text: entry.text.isEmpty ? '（无标题）' : entry.text,
+                  level: entry.level,
+                  active: active,
+                  accent: colors.primary,
+                  onTap: () => onJump(entry),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -16,10 +16,11 @@ import '../util/chinese.dart' show toChineseNumber;
 import '../util/date_format.dart' show localDateKey;
 
 /// 当前代码里的 DB schema 版本（`PRAGMA user_version`）。
-/// v1：基础五表；v2：+ sync_journal（云同步脏标记）；v3：+ documents.status（章节状态标记）；
+/// v1：基础五表；v2：+ sync_journal（云同步脏标记，v6 已删除）；v3：+ documents.status（章节状态标记）；
 /// v4：+ documents.notes（章节备注，不进正文导出）；
-/// v5：+ volumes（分卷表，手动分卷真数据）+ documents.volume_id。
-const int currentSchemaVersion = 5;
+/// v5：+ volumes（分卷表，手动分卷真数据）+ documents.volume_id；
+/// v6：- sync_journal（同步引擎未落地，写标记纯属开销）。
+const int currentSchemaVersion = 6;
 
 /// 迁移链可升级的最老库版本：update.json 的 `minDbSchema` 取值来源
 /// （build.yml 发布时从本常量提取，不在工作流写死）。
@@ -89,6 +90,13 @@ CREATE TABLE volumes (
   created_at  INTEGER NOT NULL
 )''');
       await db.execute('ALTER TABLE documents ADD COLUMN volume_id TEXT');
+    },
+  ),
+  // v6：删除未落地的同步脏标记表（旧库 drop；新库在回放链里建了再删）。
+  SchemaMigration(
+    to: 6,
+    up: (db) async {
+      await db.execute('DROP TABLE IF EXISTS sync_journal');
     },
   ),
 ];
@@ -191,45 +199,18 @@ class Db {
   /// 是否将中文标点计入字数（由 SettingsController 设置，影响 _wordsOf）。
   bool countPunctuation = false;
 
-  /// 本地数据变更回调（云同步引擎挂接：保存/增删改后触发推送调度）。
-  /// 引擎在 pull 应用期间自行抑制（置 null 再恢复），避免推送回环。
-  void Function()? onMutation;
-
   int _nowMs() => (_clock?.call() ?? DateTime.now()).millisecondsSinceEpoch;
 
-  /// sync_journal / notebooks.updated_at 是否存在（v1 库/迁移测试中写入时容忍缺列）。
+  /// notebooks.updated_at 是否存在（v1 库/迁移测试中写入时容忍缺列）。
   /// open 时一次性探测并缓存，避免每次写操作的往返开销。
-  bool? _syncJournalExists;
   bool? _nbHasUpdatedAt;
 
   Future<void> _initCapabilities() async {
-    final j = await _db.rawQuery(
-      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_journal' LIMIT 1",
-    );
-    _syncJournalExists = j.isNotEmpty;
     final cols = await _db.rawQuery('PRAGMA table_info(notebooks)');
     _nbHasUpdatedAt = cols.any((r) => r['name'] == 'updated_at');
   }
 
   bool get _notebooksHaveUpdatedAt => _nbHasUpdatedAt ?? false;
-
-  Future<void> _markDirty(String entityId) async {
-    if (_syncJournalExists == false) return;
-    await _db.insert('sync_journal', {
-      'entity_id': entityId,
-      'dirty': 1,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-    onMutation?.call();
-  }
-
-  /// 事务内标记脏（saveDocument 在事务中，不能用 _db 再开事务）。
-  Future<void> _markDirtyOn(DatabaseExecutor txn, String entityId) async {
-    if (_syncJournalExists == false) return;
-    await txn.insert('sync_journal', {
-      'entity_id': entityId,
-      'dirty': 1,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
 
   /// 库文件路径（内存库为 `inMemoryDatabasePath`），设置页展示用。
   String get path => _path;
@@ -294,7 +275,6 @@ CREATE TABLE last_open (
       'created_at': now,
       if (hasUpdatedAt) 'updated_at': now,
     });
-    await _markDirty(id);
     return Notebook(
       id: id,
       name: name,
@@ -332,30 +312,17 @@ CREATE TABLE last_open (
       whereArgs: [id],
     );
     if (n == 0) throw LibraryException('笔记本不存在: $id', path: _path);
-    await _markDirty(id);
   }
 
   Future<void> deleteNotebook(String id) async {
-    // 级联删除的文档也要推送 tombstone，先逐个标记脏。
-    final docs = await _db.query(
-      'documents',
-      columns: ['id'],
-      where: 'notebook_id = ?',
-      whereArgs: [id],
-    );
     final n = await _db.delete('notebooks', where: 'id = ?', whereArgs: [id]);
     if (n == 0) throw LibraryException('笔记本不存在: $id', path: _path);
-    for (final row in docs) {
-      await _markDirty(row['id']! as String);
-    }
-    await _markDirty(id);
   }
 
   Future<void> moveNotebook(String id, {required bool up}) async {
     final now = _nowMs();
     final hasUpdatedAt = _notebooksHaveUpdatedAt;
     final otherId = await _swapPosition('notebooks', id, up);
-    // 位置属于同步数据（notebook envelope），两个行都要推送。
     if (hasUpdatedAt) {
       await _db.update(
         'notebooks',
@@ -372,10 +339,6 @@ CREATE TABLE last_open (
         );
       }
     }
-    if (otherId != null) {
-      await _markDirty(otherId);
-    }
-    await _markDirty(id);
   }
 
   // ── 文档 ──────────────────────────────────────────────────
@@ -405,7 +368,6 @@ CREATE TABLE last_open (
       'updated_at': now,
       'volume_id': ?volumeId,
     });
-    await _markDirty(id);
     return Document(
       id: id,
       notebookId: notebookId,
@@ -438,6 +400,27 @@ CREATE TABLE last_open (
     return rows.map(Document.fromRow).toList();
   }
 
+  /// 全部章节元数据（不含正文；启动/目录树刷新用，避免把全书正文读进内存）。
+  Future<List<Document>> listDocumentMetas() async {
+    final rows = await _db.query(
+      'documents',
+      columns: const [
+        'id',
+        'notebook_id',
+        'title',
+        'words',
+        'position',
+        'created_at',
+        'updated_at',
+        'status',
+        'notes',
+        'volume_id',
+      ],
+      orderBy: 'notebook_id ASC, position ASC, created_at ASC',
+    );
+    return rows.map(Document.fromRow).toList();
+  }
+
   Future<Document?> getDocument(String id) async {
     final rows = await _db.query(
       'documents',
@@ -457,13 +440,11 @@ CREATE TABLE last_open (
       whereArgs: [id],
     );
     if (n == 0) throw LibraryException('文档不存在: $id', path: _path);
-    await _markDirty(id);
   }
 
   Future<void> deleteDocument(String id) async {
     final n = await _db.delete('documents', where: 'id = ?', whereArgs: [id]);
     if (n == 0) throw LibraryException('文档不存在: $id', path: _path);
-    await _markDirty(id);
   }
 
   Future<void> moveDocument(String id, {required bool up}) async {
@@ -562,7 +543,6 @@ CREATE TABLE last_open (
         );
       }
     });
-    await _markDirty(id);
   }
 
   /// 复制文档：在同一笔记本内创建副本，position 紧跟原文档。
@@ -597,7 +577,6 @@ CREATE TABLE last_open (
         if (src.volumeId != null) 'volume_id': src.volumeId,
       });
     });
-    await _markDirty(docId);
     return Document(
       id: docId,
       notebookId: src.notebookId,
@@ -692,7 +671,6 @@ CREATE TABLE last_open (
           where: 'id = ?',
           whereArgs: [doc['id']],
         );
-        await _markDirtyOn(txn, doc['id']! as String);
       }
     });
   }
@@ -724,7 +702,6 @@ CREATE TABLE last_open (
           where: 'id = ?',
           whereArgs: [docId],
         );
-        await _markDirtyOn(txn, docId);
       }
     });
   }
@@ -739,7 +716,6 @@ CREATE TABLE last_open (
       whereArgs: [id],
     );
     if (n == 0) throw LibraryException('文档不存在: $id', path: _path);
-    await _markDirty(id);
   }
 
   /// 把章节移到指定分卷的 [indexInVolume] 位（volumeId = null → 未分卷区）。
@@ -818,7 +794,6 @@ CREATE TABLE last_open (
         whereArgs: [id],
       );
     });
-    await _markDirty(id);
   }
 
   /// 自动分卷 → 手动分卷的一次性迁移：按每 [chapters] 章一组建真实卷并归章。
@@ -858,7 +833,6 @@ CREATE TABLE last_open (
             where: 'id = ?',
             whereArgs: [docs[j].id],
           );
-          await _markDirtyOn(txn, docs[j].id);
         }
         volumeNumber++;
       }
@@ -875,7 +849,6 @@ CREATE TABLE last_open (
       whereArgs: [id],
     );
     if (n == 0) throw LibraryException('文档不存在: $id', path: _path);
-    await _markDirty(id);
   }
 
   /// 更新章节备注（不进正文导出）。
@@ -888,7 +861,6 @@ CREATE TABLE last_open (
       whereArgs: [id],
     );
     if (n == 0) throw LibraryException('文档不存在: $id', path: _path);
-    await _markDirty(id);
   }
 
   /// 保存文档：更新内容/标题，重算字数快照，返回本次字数增量；
@@ -926,7 +898,6 @@ CREATE TABLE last_open (
         where: 'id = ?',
         whereArgs: [id],
       );
-      await _markDirtyOn(txn, id);
       if (statsDelta != 0) {
         // 全局 key 保留给旧版快照/同步兼容；UI 只读笔记本 key。
         await _applyDeltaToStats(txn, _todayKey(now), statsDelta);
@@ -935,7 +906,6 @@ CREATE TABLE last_open (
           _notebookStatKey(_todayKey(now), notebookId),
           statsDelta,
         );
-        await _markDirtyOn(txn, 'stats');
       }
       await txn.insert('last_open', {
         'id': 1,
@@ -945,8 +915,6 @@ CREATE TABLE last_open (
       }, conflictAlgorithm: ConflictAlgorithm.replace);
       return delta;
     });
-    // 事务内 _markDirtyOn 不触发回调；提交后通知（同步引擎 30s 防抖推送）。
-    onMutation?.call();
     return delta;
   }
 
@@ -963,24 +931,15 @@ CREATE TABLE last_open (
     return rows.isEmpty ? null : rows.first['value']! as String;
   }
 
-  Future<void> setSetting(
-    String key,
-    String value, {
-    bool syncDirty = true,
-  }) async {
+  Future<void> setSetting(String key, String value) async {
     await _db.insert('settings', {
       'key': key,
       'value': value,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
-    // sync.* 键是设备本地配置（token/enabled/deviceId/拉取游标），不参与同步推送。
-    if (syncDirty && !key.startsWith('sync.')) {
-      await _markDirty('settings');
-    }
   }
 
   Future<void> deleteSettingsWithPrefix(String prefix) async {
     await _db.delete('settings', where: 'key LIKE ?', whereArgs: ['$prefix%']);
-    await _markDirty('settings');
   }
 
   Future<Settings> loadSettings() async {
@@ -992,14 +951,12 @@ CREATE TABLE last_open (
   }
 
   Future<void> saveSettings(Settings s) async {
-    // 批量写入 + 单次脏标记（避免逐键往返与重复触发推送）。
     for (final entry in s.toMap().entries) {
       await _db.insert('settings', {
         'key': entry.key,
         'value': entry.value,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
-    await _markDirty('settings');
   }
 
   // ── 今日增量 ──────────────────────────────────────────────
@@ -1137,38 +1094,9 @@ CREATE TABLE last_open (
     }
   }
 
-  // ── 云同步支持（sync-engine-002）───────────────────────────
+  // ── 快照/同步辅助读取 ─────────────────────────────────────
 
-  /// 脏实体 id 列表（待推送）。
-  Future<List<String>> dirtyEntityIds() async {
-    final rows = await _db.query(
-      'sync_journal',
-      columns: ['entity_id'],
-      where: 'dirty = 1',
-    );
-    return rows.map((r) => r['entity_id']! as String).toList();
-  }
-
-  /// 推送成功后清除脏标记并记录推送时间。
-  Future<void> clearDirty(String entityId, {required int serverTime}) async {
-    await _db.update(
-      'sync_journal',
-      {'dirty': 0, 'last_pushed_at': serverTime},
-      where: 'entity_id = ?',
-      whereArgs: [entityId],
-    );
-  }
-
-  /// 云端应用（pull）后记录该实体的拉取时间。
-  Future<void> touchPulled(String entityId, {required int serverTime}) async {
-    await _db.insert('sync_journal', {
-      'entity_id': entityId,
-      'dirty': 0,
-      'last_pulled_at': serverTime,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
-  /// 全部设置 KV（同步推送用；token 等 sync.* 键由引擎剔除）。
+  /// 全部设置 KV（快照导出用；token 等本地键在快照层剔除）。
   Future<Map<String, String>> allSettings() async {
     final rows = await _db.query('settings');
     return {for (final r in rows) r['key']! as String: r['value']! as String};
@@ -1317,7 +1245,7 @@ CREATE TABLE last_open (
 
   /// 外部内容合并导入：把其他编辑器产物导入为新的笔记本/卷/章节，**追加**到库。
   ///
-  /// - 单事务批量插入；不累计 stats（外部导入不是今日新增）、不触发 onMutation。
+  /// - 单事务批量插入；不累计 stats（外部导入不是今日新增）。
   /// - 各条目的 `id`/`position` 由调用方生成并保证不冲突（导入器先查库现状再编排）。
   /// - 章节内容为 Delta JSON；`words` 由调用方对纯文本算好。
   Future<ImportResult> importExternal({
@@ -1343,7 +1271,7 @@ CREATE TABLE last_open (
   // ── 全量恢复导入（备份模型）───────────────────────────────
 
   /// 全量替换导入：事务内清空各表并按快照重建（含分卷、章节状态/备注）。
-  /// 不标记脏、不触发 onMutation（调用方负责备份本地 db 文件与刷新控制器）。
+  /// 设备本地设置（[kLocalSettingPrefixes]）不随快照覆盖，恢复后仍保留本机值。
   Future<void> importFull({
     required List<Map<String, dynamic>> notebooks,
     required List<Map<String, dynamic>> volumes,
@@ -1354,11 +1282,14 @@ CREATE TABLE last_open (
     await _db.transaction((txn) async {
       await txn.delete('last_open');
       await txn.delete('stats');
-      await txn.delete('settings');
+      // 只清快照域内的设置；本机凭据/设备配置保留。
+      final localWhere = kLocalSettingPrefixes
+          .map((p) => "key NOT LIKE '${p.replaceAll("'", "''")}%'")
+          .join(' AND ');
+      await txn.delete('settings', where: localWhere);
       await txn.delete('volumes'); // v5：分卷一并清空重建（此前漏删，会残留孤儿卷）
       await txn.delete('documents');
       await txn.delete('notebooks');
-      await txn.delete('sync_journal');
       await _insertSnapshotRows(
         txn,
         notebooks: notebooks,

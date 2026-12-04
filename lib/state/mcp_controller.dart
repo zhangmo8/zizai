@@ -19,12 +19,14 @@ class McpController extends ChangeNotifier {
     this._db, {
     SnapshotHistory? snapshots,
     int initialPort = McpController.defaultPort,
-    Future<void> Function()? onWrite,
+    Future<void> Function()? beforeWrite,
+    Future<void> Function(String documentId)? onWrite,
     this.logger,
   }) : _server = ZizaiMcpServer(
           db: _db,
           snapshots: snapshots,
           port: initialPort,
+          beforeWrite: beforeWrite,
           onWrite: onWrite,
           logger: logger,
         );

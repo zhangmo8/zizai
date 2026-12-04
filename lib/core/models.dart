@@ -35,7 +35,7 @@ class Notebook {
   final int position;
   final int createdAt;
 
-  /// 本地变更时间（云同步 LWW 基准）。
+  /// 本地变更时间（快照导入导出 / 最近更新排序用）。
   final int updatedAt;
 
   factory Notebook.fromRow(Map<String, Object?> row) => Notebook(
@@ -101,7 +101,7 @@ class Document {
     id: row['id']! as String,
     notebookId: row['notebook_id']! as String,
     title: row['title']! as String,
-    content: row['content']! as String,
+    content: (row['content'] as String?) ?? '',
     words: row['words']! as int,
     position: row['position']! as int,
     createdAt: row['created_at']! as int,
@@ -109,6 +109,21 @@ class Document {
     status: DocumentStatus.fromString(row['status'] as String? ?? 'draft'),
     notes: (row['notes'] as String?) ?? '',
     volumeId: row['volume_id'] as String?,
+  );
+
+  /// 仅替换正文（目录缓存按需补正文时用）。
+  Document withContent(String content) => Document(
+    id: id,
+    notebookId: notebookId,
+    title: title,
+    content: content,
+    words: words,
+    position: position,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    status: status,
+    notes: notes,
+    volumeId: volumeId,
   );
 
   @override
@@ -205,6 +220,10 @@ const kAccentNames = [
   'life',
   'regolith',
 ];
+
+/// 设备本地设置前缀：不写入快照，全量恢复时保留本机值
+/// （R2 凭据、设备 id 等绝不离开本机）。
+const kLocalSettingPrefixes = ['sync.', 'backup.'];
 
 /// 设置（UI 可配置项）。settings 表为 KV，其余键（如同步配置）由调用方
 /// 直接经 `Db.getSetting/setSetting` 读写。

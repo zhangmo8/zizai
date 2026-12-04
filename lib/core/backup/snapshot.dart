@@ -7,7 +7,8 @@ library;
 import 'dart:convert';
 
 import '../db.dart';
-import '../models.dart' show ImportResult, documentToSnapshotJson;
+import '../models.dart'
+    show ImportResult, documentToSnapshotJson, kLocalSettingPrefixes;
 
 /// 快照格式版本（独立于 DB schema；格式变更 +1，旧版可读则兼容读取）。
 /// v1：notebooks/docs/settings/stats；
@@ -15,7 +16,7 @@ import '../models.dart' show ImportResult, documentToSnapshotJson;
 const int snapshotFormatVersion = 2;
 
 /// 快照内排除的本地配置前缀（设备私密/同步凭据不随备份走）。
-const List<String> _excludedPrefixes = ['sync.', 'backup.'];
+const List<String> _excludedPrefixes = kLocalSettingPrefixes;
 
 /// 备份相关可读错误（用户可见）。
 class BackupException implements Exception {

@@ -104,9 +104,12 @@ info = Halo。选区用当前家族的 `surface`，光标用它 `foreground`。
 ## 5. 结构与页面
 
 ### 5.0 两层结构：笔记本管理层 + 单书工作区
-- **笔记本管理层（LibraryHome）**：外壳 `background` 上放 `page`/`elevated`
-  卡片；卡片显示书名 + 章节数 + 总字数；右上角 grid/list、新建、设置。
-- 点书 → 单书工作区（Shell）；返回回管理层，由 `currentNotebook` 声明式驱动。
+- **笔记本管理层（LibraryHome）**：外壳 `background` 上放 `page` 纸面索引卡
+  （hairline 描边、4px 圆角、无渐变/阴影）；书名衬线 18/600 置顶，下面是
+  最近编辑章节，底部为章节/字数与 ⋯；顶栏只有标题 + 同一基线的统计 +
+  右上角 grid/list、新建、设置。
+- 点书 → 单书工作区（Shell），书名以 260ms 共享元素飞到顶栏面包屑
+  （`lib/ui/book_flight.dart`）；返回回管理层，由 `currentNotebook` 声明式驱动。
 - 启动停在书架；进书恢复 `last_open` 章节。
 
 ### 5.1 侧边栏（单书）
@@ -122,17 +125,31 @@ info = Halo。选区用当前家族的 `surface`，光标用它 `foreground`。
   结果显示在 toast，不使用常驻 inline error。
 
 ### 5.3 编辑器
-- 编辑器区域铺 `page`，chrome（顶栏、格式条、状态栏）同 `page`，用
-  hairline 与正文分隔；不再整屏 `background`。
+- 编辑器区域铺 `page`，chrome（顶栏、格式条、状态栏）用 `background`
+  一档深，形成「纸张浮在桌面」的分层；用 hairline 与正文分隔。
+- 正文默认无衬线；H1–H3 默认走衬线（宋体系，用户显式选字体时尊重用户设置）。
 - 光标 accent 2px；选区用强调色家族 `surface`。
 - icon 优先：chrome 上纯文字按钮改 icon + tooltip（H1–H3 保留文本）。
 - 图标线性风格（Material Symbols outlined / Lucide），muted → hover 变正文色。
 
 ### 5.4 交互反馈通则
 - 所有可点元素必须有 hover / pressed 两态背景。
-- 动效 100–150ms ease-out，无弹跳。
+- hover 不做位移/缩放：被指针压住的卡片一移动就会在边缘反复 enter/exit
+  （书架卡片改用描边 + 阴影抬升）。
+- 动效 120–200ms ease-out，无弹跳（token：`ZzMotion.fast/base/slow`
+  = 120/160/200ms，统一走 `lib/ui/motion.dart`）。
 - 异步操作：按钮 loading；结束 toast；禁止无反馈点击。
 - 滚动条默认 6px、状态墨 16%，hover/drag 28%。
+
+### 5.5 macOS 窗口
+- 无边框整窗：`fullSizeContentView` + 透明标题栏 + 隐藏标题与分隔线，
+  内容铺到标题栏下方，红黄绿按钮浮在内容上（`MainFlutterWindow.swift`）。
+- Flutter 侧顶部让出 30pt（`app.dart _MacWindowChrome`），让出区域仍由
+  原生标题栏负责拖动/双击缩放。
+- 页面切换（书架 ↔ 工作区）：入页淡入 + 8pt 上移，200ms；侧栏与常驻
+  大纲/备注面板用宽度过渡收放（200ms），收起后整体移出树。
+- 进书书名飞行：根 Overlay 自绘共享元素（无 Navigator Hero），260ms
+  `ZzMotion.flight`，落点逐帧重测，测试环境自动跳过。
 
 ## 6. 迁移检查清单
 
@@ -140,12 +157,18 @@ info = Halo。选区用当前家族的 `surface`，光标用它 `foreground`。
 - [x] app.dart：ThemeData 全面接新 token（background/page/elevated/inset、
   状态墨、hover、选区、滚动条、tooltip、toast、菜单、弹窗）
 - [x] 强调色设置：Settings.accent 持久化 + 设置页六色点选择器
-- [x] 编辑器 / 顶栏 / 格式条 / 状态栏分层为 `page`，外壳为 `background`
+- [x] 编辑器正文铺 `page`，顶栏/格式条/状态栏用 `background` 分层，外壳同 `background`
 - [x] 设置分组改为卡片（page + hairline + 组内分隔线）
 - [x] toast 改为 elevated 卡片（不再用深色胶囊）
 - [x] 书架卡片 hover：固定长度阴影列表插值（只动 alpha/blur/offset，避免
-  null↔list 装饰跳变闪烁）+ 描边加深
+  null↔list 装饰跳变闪烁）+ 描边加深；去掉位移/缩放消除边缘抖动
+- [x] 书架排版：去掉渐变封面/大号首字/overline/彩色竖条，改纸面索引卡 +
+  衬线书名 + 最近章节；hover 只留底色和描边
+- [x] 进书共享元素：书名飞入编辑器顶栏面包屑（Overlay 自绘，260ms）
 - [x] 命令面板 Cmd/Ctrl+K：输入过滤、↑↓ 循环、Enter 执行、Esc 关闭
+- [x] 命令面板升级：模糊子序列匹配 + 命中高亮 + 分组标题 + 最近使用 + 入场上浮
+- [x] 动效 token 统一（`lib/ui/motion.dart`）+ 页面/面板转场（200ms）
+- [x] macOS 无边框整窗（fullSizeContentView + 透明标题栏 + 顶部 30pt 让位）
 - [x] 页边 outline 刻度（收起大纲时按标题相对位置绘制）+ 编辑区上下缘滚动渐隐
 - [ ] 内置第三方配色（Nord / Catppuccin / Rosé Pine / Gruvbox / Everforest）
   与自定义主题 JSON 导入（第三期，待定）

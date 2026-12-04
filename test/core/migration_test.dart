@@ -32,7 +32,7 @@ void main() {
     return rows.first;
   }
 
-  test('fresh 空库：当前版本（v5）7 张表 + user_version = 5', () async {
+  test('fresh 空库：当前版本 6 张表 + user_version = current', () async {
     final path = dbPath();
     final db = await Db.open(path);
     final tables = (await db.listNotebooks()).isEmpty &&
@@ -41,7 +41,7 @@ void main() {
     await db.close();
     final v = await userVersion(path);
     expect(v['user_version'], currentSchemaVersion);
-    // 表清单
+    // 表清单（v6 已删除 sync_journal）
     final conn = await databaseFactory.openDatabase(path);
     final rows = await conn.rawQuery(
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -55,10 +55,10 @@ void main() {
         'settings',
         'stats',
         'last_open',
-        'sync_journal',
         'volumes',
       ]),
     );
+    expect(names, isNot(contains('sync_journal')));
     await conn.close();
   });
 
@@ -71,7 +71,7 @@ void main() {
     await db1.setSetting('theme', 'dark');
     await db1.close();
 
-    // 2. 升到 v5：volumes 表落地 + documents.volume_id 列。
+    // 2. 升到当前版本：volumes 表落地 + documents.volume_id 列。
     final db2 = await Db.open(path);
     expect((await db2.listNotebooks()).single.name, '书');
     expect((await db2.listDocuments(nb.id)).single.title, '第一章');
@@ -84,7 +84,7 @@ void main() {
     await db2.close();
 
     final v = await userVersion(path);
-    expect(v['user_version'], 5);
+    expect(v['user_version'], currentSchemaVersion);
     final conn = await databaseFactory.openDatabase(path);
     final cols = await conn.rawQuery('PRAGMA table_info(documents)');
     expect(cols.map((c) => c['name']), contains('volume_id'));

@@ -66,7 +66,11 @@ Status: Draft（v3：快照格式 v2 + 本地文件备份）
 | 从文件恢复 | 选 `.json` → 校验 → 本地 `.bak` → `importSnapshot` 全量替换 |
 
 - 恢复为**全量替换**：以快照为唯一基准；本地现状由 `.bak` 兜底。
-- 恢复成功后刷新 Library/Settings 控制器（设置页可见即时生效）。
+- 恢复前先冲刷编辑器缓冲（`beforeSwitchSave`），避免旧缓冲在恢复后反向覆盖新数据。
+- 恢复**只清快照域内的设置**：设备本地键（`sync.*` / `backup.*`，见
+  `kLocalSettingPrefixes`）保留，凭据与设备配置不用重填。
+- 恢复成功后回到书架（旧书/旧章可能已不存在），并刷新 Library / Settings /
+  Backup 控制器（设置页可见即时生效）。
 - 失败仅提示，不打断写作；状态栏指示 `● 已备份 / ⟳ 备份中 / ⚠ 失败 n 次`。
 
 ## 5. 安全
@@ -88,10 +92,12 @@ Status: Draft（v3：快照格式 v2 + 本地文件备份）
 
 ## 7. 变更记录
 
+- v4（schema v6）：删除死掉的 `sync_journal` 表与脏标记代码（同步引擎早已下线，
+  每次写库维护脏标记纯属开销）；恢复改为保留设备本地设置键。
 - v3（本地文件备份 + 快照 v2）：`exportToFile`/`restoreFromFile`；快照补
   `volumes`/`status`/`notes`/`volumeId`（修复 v3/v4/v5 字段备份丢失），
   恢复清空表重建时含 `volumes`。
 - v2（备份模型）：删除 worker 增量同步（`lib/core/sync/`、`worker/`），改全量快照
   上传/恢复；CI 移除 npm/worker 依赖。
 - v1（已废弃）：Worker + R2 增量 push/pull、LWW、tombstone、sync_journal 脏标记
-  （表保留但不再使用；不做 schema 回退迁移）。
+  （schema v6 已删表）。

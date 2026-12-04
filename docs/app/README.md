@@ -1,6 +1,6 @@
 # 字在 — 产品与架构总览
 
-Status: Draft（v5：两层结构 LibraryHome ⇄ Shell + 分卷 + MCP + 章节字数分布；schema v5）
+Status: Draft（v5：两层结构 LibraryHome ⇄ Shell + 分卷 + MCP + 章节字数分布；schema v6）
 
 ## 1. 定位
 
@@ -42,7 +42,11 @@ Status: Draft（v5：两层结构 LibraryHome ⇄ Shell + 分卷 + MCP + 章节�
 不自动进上次的书；进某本书时才恢复该书上次打开的章节（`openNotebook` 回溯 last_open）。
 Android 端入口：书架 → 点书 → Drawer 工作区（无上次记录则空态引导新建）。
 
-## 4. 数据模型（SQLite，当前 schema v5）
+## 4. 数据模型（SQLite，当前 schema v6）
+
+> 迁移史：v1 五表；v2 加 `sync_journal` + `notebooks.updated_at`；v3 加 `documents.status`；
+> v4 加 `documents.notes`；v5 加 `volumes` + `documents.volume_id`；v6 删除未落地的
+> `sync_journal`（云同步改为整库备份模型，见 sync.md）。
 
 ### Schema
 
@@ -99,6 +103,8 @@ CREATE TABLE last_open (
   笔记本的默认值。UI 状态键：`outline.open` / `notes.open` / `sidebar.volumeView`（分卷展示/平铺）/
   `library.homeView`（书架 grid/list）/ `docsOrder.<notebookId>`（目录正/倒序）/
   `volume.<notebookId>.name.<n>`（自动分卷重命名）。本地 MCP 见 `mcp.enabled` / `mcp.port`。
+  快照不含设备本地键（`sync.*` / `backup.*`，见 `kLocalSettingPrefixes`）；全量恢复导入
+  只清快照域内的设置，本机凭据与设备配置保留。
 - 升级路径：sqflite `onUpgrade` 版本化迁移（`PRAGMA user_version`）；**DB schema 版本号是长期演进基础**——任何加字段/改表必须走迁移链（见 docs/app/update.md §2）；升级前自动备份 db 文件为 `zi-zai.db.bak`（滚动保留 3 份）。
 - 云备份数据模型与快照结构见 docs/app/sync.md。
 - db 位置：`path_provider` 应用支持目录，桌面与 Android 一致；设置页展示路径。
@@ -117,7 +123,7 @@ lib/
 ├─ app.dart                  # MaterialApp、主题选择、两层门控（LibraryHome ⇄ Shell）
 ├─ core/
 │  ├─ models.dart            # Notebook / Document / Settings / NotebookGoal 数据类
-│  ├─ db.dart                # SQLite 打开、schema、CRUD、迁移链（user_version，当前 v5）
+│  ├─ db.dart                # SQLite 打开、schema、CRUD、迁移链（user_version，当前 v6）
 │  ├─ word_count.dart        # 字数算法（纯函数，输入纯文本）
 │  ├─ export.dart            # 文档/整书 → 纯文本、Markdown 导出（单文件/每章一文件）
 │  ├─ snapshot_history.dart  # 单文档版本历史：本地 JSON 留底 + 自动留底策略

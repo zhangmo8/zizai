@@ -15,6 +15,7 @@ import '../state/settings_controller.dart';
 import '../util/chinese.dart' show toChineseNumber;
 import '../util/platform.dart';
 import 'book_settings.dart';
+import 'motion.dart';
 import 'zz.dart';
 
 enum _EditTarget { document, volume }
@@ -526,6 +527,7 @@ class _SidebarState extends State<Sidebar> {
                       : Tooltip(
                           message: '清除筛选',
                           child: InkWell(
+                            mouseCursor: SystemMouseCursors.click,
                             onTap: () {
                               _filterController.clear();
                               _onFilterChanged('');
@@ -1335,7 +1337,7 @@ class _DocumentTileState extends State<_DocumentTile> {
         titleStyle: TextStyle(
           fontSize: 13,
           fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w400,
-          color: widget.selected ? colors.onSurface : colors.onSurfaceVariant,
+          color: widget.selected ? colors.primary : colors.onSurfaceVariant,
         ),
         trailing: _RowMenu(
           visible: _hover || !isDesktopPlatform,
@@ -1367,7 +1369,9 @@ class _DocumentTileState extends State<_DocumentTile> {
   /// 图标态，又让拖拽起点固定在最前（不随内容宽度漂移）。点击手柄由空
   /// onTap 消费，避免 pan 未确认时落到行体切换文档。
   Widget _buildLeading(ColorScheme colors) {
-    final iconColor = widget.selected ? colors.onSurface : colors.onSurfaceVariant;
+    final iconColor = widget.selected
+        ? colors.primary
+        : colors.onSurfaceVariant;
     final chapterIcon = Icon(
       Icons.description_outlined,
       size: 15,
@@ -1389,15 +1393,18 @@ class _DocumentTileState extends State<_DocumentTile> {
             child: AnimatedOpacity(
               duration: const Duration(milliseconds: 90),
               opacity: _hover ? 1 : 0,
-              child: ReorderableDragStartListener(
-                index: widget.index,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {},
-                  child: Icon(
-                    Icons.drag_indicator,
-                    size: 15,
-                    color: colors.onSurfaceVariant,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.grab,
+                child: ReorderableDragStartListener(
+                  index: widget.index,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {},
+                    child: Icon(
+                      Icons.drag_indicator,
+                      size: 15,
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ),
@@ -1439,8 +1446,8 @@ class _SidebarRow extends StatelessWidget {
         ? appColors.surfaceHover
         : Colors.transparent;
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 90),
-      curve: Curves.easeOut,
+      duration: ZzMotion.fast,
+      curve: ZzMotion.curve,
       height: 30,
       margin: const EdgeInsets.symmetric(vertical: 1),
       decoration: BoxDecoration(
@@ -1449,6 +1456,7 @@ class _SidebarRow extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(4),
+        mouseCursor: SystemMouseCursors.click,
         onTap: onTap,
         child: Padding(
           padding: EdgeInsets.only(left: 6 + depth * 22, right: 2),
@@ -1728,6 +1736,7 @@ class _RowMenu extends StatelessWidget {
           message: '操作',
           child: InkWell(
             borderRadius: BorderRadius.circular(4),
+            mouseCursor: SystemMouseCursors.click,
             onTap: () => _open(context),
             child: Icon(
               Icons.more_horiz,
