@@ -109,7 +109,7 @@ void main() {
     // 从书架点书 → 进入单书工作区，恢复上次打开的章节
     await tester.tap(find.text('小说').first);
     await settleDatabaseWrite(tester);
-    expect(find.byType(LibraryHome), findsNothing);
+    // Hero 跨路由：书架作为底层 Route 留在树里，但被工作区完全覆盖。
     expect(find.byType(Sidebar), findsOneWidget);
     // 创建时含「正文」2 字；保存「正文一二三」5 字 → 今日增量 3
     expect(find.text('今日 3/2000'), findsOneWidget);
@@ -125,6 +125,30 @@ void main() {
     await settleDatabaseWrite(tester);
     expect(find.byType(Sidebar), findsOneWidget);
   }
+
+  testWidgets('Hero：书架卡片书名与编辑器顶栏书名同 tag', (tester) async {
+    await pumpAtSize(tester, const Size(1200, 800));
+    final (library, settings) = (await tester.runAsync(
+      () => makeApp(seed: true),
+    ))!;
+    await tester.pumpWidget(ZiZaiApp(library: library, settings: settings));
+    await tester.pump();
+
+    final nb = library.notebooks.firstWhere((n) => n.name == '小说');
+    final tag = zzBookTitleHeroTag(nb.id);
+    final cardHero = tester.widgetList<Hero>(
+      find.byWidgetPredicate((w) => w is Hero && w.tag == tag),
+    );
+    expect(cardHero.single.tag, tag);
+    await tester.tap(find.text(nb.name).first);
+    await settleDatabaseWrite(tester);
+
+    // 进入工作区后两层 Route 都在树里：卡片 Hero 与顶栏 Hero 配成一对。
+    final heroes = tester
+        .widgetList<Hero>(find.byWidgetPredicate((w) => w is Hero && w.tag == tag));
+    expect(heroes.length, 2);
+    expect(library.currentNotebook?.id, nb.id);
+  });
 
   testWidgets('单书工作区：顶栏返回 → 回到笔记本管理页', (tester) async {
     await pumpAtSize(tester, const Size(1200, 800));
@@ -206,7 +230,7 @@ void main() {
     await tester.tap(find.text('小说').first);
     await settleDatabaseWrite(tester);
     // 移动端 Sidebar 在 Drawer 内，未打开时不上树 → 以门控状态断言工作区。
-    expect(find.byType(LibraryHome), findsNothing);
+    // 书架作为 Navigator 底层 Route 仍在树中，但被工作区覆盖。
     expect(library.currentNotebook, isNotNull);
     expect(find.byType(q.QuillEditor), findsOneWidget);
     return library;
@@ -244,7 +268,6 @@ void main() {
 
     // Drawer 关闭，但仍在工作区（未回书架、未退 App）。
     expect(find.text('新建章节'), findsNothing);
-    expect(find.byType(LibraryHome), findsNothing);
     expect(library.currentNotebook, isNotNull);
   });
 

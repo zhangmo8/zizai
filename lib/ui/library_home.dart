@@ -10,7 +10,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart' show appColorsOf;
+import '../app.dart' show appColorsOf, zzBookTitleHeroTag;
 import '../core/app_logger.dart';
 import '../core/backup/backup.dart';
 import '../core/crash_journal.dart';
@@ -19,7 +19,6 @@ import '../core/update.dart';
 import '../state/library_controller.dart';
 import '../state/mcp_controller.dart';
 import '../state/settings_controller.dart';
-import 'book_flight.dart';
 import 'motion.dart';
 import 'settings_view.dart';
 import 'typography.dart';
@@ -529,37 +528,29 @@ class _NotebookCard extends StatefulWidget {
 }
 
 class _NotebookCardState extends State<_NotebookCard> {
-  final GlobalKey _titleKey = GlobalKey();
-
-  void _open() {
-    zzOpenNotebookWithFlight(
-      context: context,
-      titleKey: _titleKey,
-      title: widget.notebook.name,
-      onOpen: widget.onTap,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return _HoverCard(
-      onTap: _open,
+      onTap: widget.onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 一页素封面：只有书名和底部计数，靠版式而不是色块/阴影。
-          Text(
-            widget.notebook.name,
-            key: _titleKey,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: zzSerifText(
-              18,
-              weight: FontWeight.w600,
-              height: 1.45,
-              color: colors.onSurface,
+          // Hero tag 与编辑器顶栏配对：点书时书名飞到工作区面包屑。
+          Hero(
+            tag: zzBookTitleHeroTag(widget.notebook.id),
+            child: Text(
+              widget.notebook.name,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: zzSerifText(
+                18,
+                weight: FontWeight.w600,
+                height: 1.45,
+                color: colors.onSurface,
+              ),
             ),
           ),
           if (widget.latestTitle != null) ...[
@@ -624,37 +615,27 @@ class _NotebookRow extends StatefulWidget {
 }
 
 class _NotebookRowState extends State<_NotebookRow> {
-  final GlobalKey _titleKey = GlobalKey();
-
-  void _open() {
-    zzOpenNotebookWithFlight(
-      context: context,
-      titleKey: _titleKey,
-      title: widget.notebook.name,
-      startFontSize: 15.5,
-      onOpen: widget.onTap,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
     return _HoverRow(
-      onTap: _open,
+      onTap: widget.onTap,
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              widget.notebook.name,
-              key: _titleKey,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: zzSerifText(
-                15.5,
-                weight: FontWeight.w500,
-                height: 1.3,
-                color: colors.onSurface,
+            child: Hero(
+              tag: zzBookTitleHeroTag(widget.notebook.id),
+              child: Text(
+                widget.notebook.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: zzSerifText(
+                  15.5,
+                  weight: FontWeight.w500,
+                  height: 1.3,
+                  color: colors.onSurface,
+                ),
               ),
             ),
           ),

@@ -19,7 +19,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart' as q;
 
-import '../app.dart' show appColorsOf;
+import '../app.dart' show appColorsOf, zzBookTitleHeroTag;
 import '../core/app_logger.dart';
 import '../core/backup/backup.dart';
 import '../core/crash_journal.dart';
@@ -34,7 +34,6 @@ import '../state/settings_controller.dart';
 import '../util/debounce.dart';
 import '../util/ime_state.dart';
 import '../util/platform.dart';
-import 'book_flight.dart';
 import 'find_bar.dart';
 import 'focus_view.dart';
 import 'glass.dart';
@@ -1806,6 +1805,7 @@ class _EditorViewState extends State<EditorView> {
             if (!focusMode) ...[
               _EditorHeader(
                 title: doc?.title ?? '',
+                notebookId: doc?.notebookId,
                 notebookName: notebookName,
                 onRename: doc == null
                     ? null
@@ -2317,6 +2317,7 @@ class _NoDocumentHint extends StatelessWidget {
 class _EditorHeader extends StatelessWidget {
   const _EditorHeader({
     required this.title,
+    required this.notebookId,
     required this.notebookName,
     required this.onRename,
     required this.validateTitle,
@@ -2334,6 +2335,7 @@ class _EditorHeader extends StatelessWidget {
   });
 
   final String title;
+  final String? notebookId;
   final String? notebookName;
   final Future<void> Function(String name)? onRename;
   final String? Function(String name)? validateTitle;
@@ -2401,18 +2403,20 @@ class _EditorHeader extends StatelessWidget {
                     )
                   : Row(
                       children: [
-                        if (notebookName != null) ...[
+                        if (notebookName != null && notebookId != null) ...[
                           Flexible(
-                            child: Text(
-                              notebookName!,
-                              key: zzEditorNotebookTitleKey,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: zzSerifText(
-                                13,
-                                weight: FontWeight.w500,
-                                letterSpacing: 0.2,
-                                color: colors.onSurfaceVariant,
+                            child: Hero(
+                              tag: zzBookTitleHeroTag(notebookId!),
+                              child: Text(
+                                notebookName!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: zzSerifText(
+                                  13,
+                                  weight: FontWeight.w500,
+                                  letterSpacing: 0.2,
+                                  color: colors.onSurfaceVariant,
+                                ),
                               ),
                             ),
                           ),

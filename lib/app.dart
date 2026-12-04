@@ -16,7 +16,6 @@ import 'state/library_controller.dart';
 import 'state/mcp_controller.dart';
 import 'state/settings_controller.dart';
 import 'ui/library_home.dart';
-import 'ui/motion.dart';
 import 'ui/shell.dart';
 import 'ui/theme/incipit_palette.dart';
 import 'ui/zz.dart' show showZzToast;
@@ -24,9 +23,10 @@ import 'util/platform.dart' show isMacOS, isRunningInFlutterTest;
 
 /// 应用门控：有当前笔记本 → 单书工作区 Shell；否则 → 笔记本管理层 LibraryHome。
 ///
-/// 进入/退出工作区是声明式的（LibraryController.currentNotebook 驱动），
-/// 不做 Navigator 栈：点书 openNotebook → 门控切到 Shell；返回 closeNotebook
-/// → 门控切回 LibraryHome。
+/// 用 Navigator.pages 把两层做成两个路由，书名 Hero 才能跨页飞行；
+/// 页面状态仍由 LibraryController.currentNotebook 声明式驱动：点书
+/// openNotebook → push Shell；返回 closeNotebook → pop 回 LibraryHome。
+/// 路由转场本身无动画（_NoTransitionPage），只留 Hero 的共享元素飞行。
 ///
 /// 同时承载启动自动更新检查的可见化：main.dart 启动后异步 check() 一次，
 /// 发现新版时状态切到 available —— 这里监听该状态，弹一次 toast 提示，
@@ -62,6 +62,9 @@ class _AppGateState extends State<_AppGate> {
   /// 本次启动已提示过新版（避免监听器重复弹）。
   bool _updateToastShown = false;
 
+  /// 两层路由的 Navigator，系统返回键由外层 PopScope 转发到这里。
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
   @override
   void initState() {
     super.initState();
@@ -94,47 +97,80 @@ class _AppGateState extends State<_AppGate> {
     return ListenableBuilder(
       listenable: widget.library,
       builder: (context, _) {
-        final hasNotebook = widget.library.currentNotebook != null;
-        // 入页淡入 + 轻微上移；不用 AnimatedSwitcher 交错淡出——来回快速切换
-        // 会同时留下两棵同 key 的子树（重复 LibraryHome/Shell）。
-        return TweenAnimationBuilder<double>(
-          key: ValueKey(hasNotebook),
-          tween: Tween<double>(begin: 0, end: 1),
-          duration: ZzMotion.slow,
-          curve: ZzMotion.curve,
-          builder: (context, t, child) => Opacity(
-            opacity: t,
-            child: Transform.translate(
-              offset: Offset(0, (1 - t) * 8),
-              child: child,
+        final notebook = widget.library.currentNotebook;
+        // 旧版入页淡入已移除：Hero 需要两个独立 Route 才能飞。
+        final pages = <Page<void>>[
+          _NoTransitionPage(
+            key: const ValueKey('library'),
+            child: LibraryHome(
+              library: widget.library,
+              settings: widget.settings,
+              journal: widget.journal,
+              logger: widget.logger,
+              backup: widget.backup,
+              updateChecker: widget.updateChecker,
+              mcp: widget.mcp,
             ),
           ),
-          child: hasNotebook
-              ? Shell(
-                  key: const ValueKey('shell'),
-                  library: widget.library,
-                  settings: widget.settings,
-                  journal: widget.journal,
-                  logger: widget.logger,
-                  backup: widget.backup,
-                  updateChecker: widget.updateChecker,
-                  snapshots: widget.snapshots,
-                  mcp: widget.mcp,
-                )
-              : LibraryHome(
-                  key: const ValueKey('library'),
-                  library: widget.library,
-                  settings: widget.settings,
-                  journal: widget.journal,
-                  logger: widget.logger,
-                  backup: widget.backup,
-                  updateChecker: widget.updateChecker,
-                  mcp: widget.mcp,
-                ),
+          if (notebook != null)
+            _NoTransitionPage(
+              key: ValueKey('shell-${notebook.id}'),
+              child: Shell(
+                library: widget.library,
+                settings: widget.settings,
+                journal: widget.journal,
+                logger: widget.logger,
+                backup: widget.backup,
+                updateChecker: widget.updateChecker,
+                snapshots: widget.snapshots,
+                mcp: widget.mcp,
+              ),
+            ),
+        ];
+        return PopScope(
+          // 把系统返回键转发给内层 Navigator，让 Shell/FocusView 的 PopScope
+          // 按「沉浸 → Drawer → 回书架」分级消费；书架页不退出 App。
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _navigatorKey.currentState?.maybePop();
+          },
+          child: Navigator(
+            key: _navigatorKey,
+            pages: pages,
+            onDidRemovePage: (_) {},
+          ),
         );
       },
     );
   }
+}
+
+/// 书名共享元素 tag：每个笔记本唯一，书架卡片 ↔ 编辑器顶栏配对。
+String zzBookTitleHeroTag(String notebookId) => 'zz-book-title:$notebookId';
+
+/// 无转场页面：路由切换本身不淡入/滑动，只让 Hero 共享元素自己飞。
+class _NoTransitionPage<T> extends Page<T> {
+  const _NoTransitionPage({required super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Route<T> createRoute(BuildContext context) => _NoTransitionRoute<T>(
+    settings: this,
+    builder: (_) => child,
+  );
+}
+
+class _NoTransitionRoute<T> extends MaterialPageRoute<T> {
+  _NoTransitionRoute({required super.settings, required super.builder});
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => child;
 }
 
 /// 超出 ColorScheme 承载范围的 token（经 ThemeExtension 下发）。

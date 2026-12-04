@@ -108,8 +108,9 @@ info = Halo。选区用当前家族的 `surface`，光标用它 `foreground`。
   （hairline 描边、4px 圆角、无渐变/阴影）；书名衬线 18/600 置顶，下面是
   最近编辑章节，底部为章节/字数与 ⋯；顶栏只有标题 + 同一基线的统计 +
   右上角 grid/list、新建、设置。
-- 点书 → 单书工作区（Shell），书名以 260ms 共享元素飞到顶栏面包屑
-  （`lib/ui/book_flight.dart`）；返回回管理层，由 `currentNotebook` 声明式驱动。
+- 点书 → 单书工作区（Shell），书名以 Flutter `Hero` 共享元素飞到顶栏面包屑
+  （两层是 `Navigator.pages` 的两个 Route，无路由转场动画）；返回回管理层，
+  由 `currentNotebook` 声明式驱动。
 - 启动停在书架；进书恢复 `last_open` 章节。
 
 ### 5.1 侧边栏（单书）
@@ -146,10 +147,10 @@ info = Halo。选区用当前家族的 `surface`，光标用它 `foreground`。
   内容铺到标题栏下方，红黄绿按钮浮在内容上（`MainFlutterWindow.swift`）。
 - Flutter 侧顶部让出 30pt（`app.dart _MacWindowChrome`），让出区域仍由
   原生标题栏负责拖动/双击缩放。
-- 页面切换（书架 ↔ 工作区）：入页淡入 + 8pt 上移，200ms；侧栏与常驻
-  大纲/备注面板用宽度过渡收放（200ms），收起后整体移出树。
-- 进书书名飞行：根 Overlay 自绘共享元素（无 Navigator Hero），260ms
-  `ZzMotion.flight`，落点逐帧重测，测试环境自动跳过。
+- 页面切换（书架 ↔ 工作区）：两层是 `Navigator.pages` 的两个无转场 Route；
+  侧栏与常驻大纲/备注面板用宽度过渡收放（200ms），收起后整体移出树。
+- 进书书名飞行：Flutter `Hero`（卡片书名 ↔ 编辑器顶栏笔记本名，tag 含
+  笔记本 id），路由切换不叠加淡入/滑动，避免共享元素被二次动画干扰。
 
 ## 6. 迁移检查清单
 
@@ -164,7 +165,7 @@ info = Halo。选区用当前家族的 `surface`，光标用它 `foreground`。
   null↔list 装饰跳变闪烁）+ 描边加深；去掉位移/缩放消除边缘抖动
 - [x] 书架排版：去掉渐变封面/大号首字/overline/彩色竖条，改纸面索引卡 +
   衬线书名 + 最近章节；hover 只留底色和描边
-- [x] 进书共享元素：书名飞入编辑器顶栏面包屑（Overlay 自绘，260ms）
+- [x] 进书共享元素：Flutter Hero（书名飞入编辑器顶栏面包屑，跨 Navigator 路由）
 - [x] 命令面板 Cmd/Ctrl+K：输入过滤、↑↓ 循环、Enter 执行、Esc 关闭
 - [x] 命令面板升级：模糊子序列匹配 + 命中高亮 + 分组标题 + 最近使用 + 入场上浮
 - [x] 动效 token 统一（`lib/ui/motion.dart`）+ 页面/面板转场（200ms）

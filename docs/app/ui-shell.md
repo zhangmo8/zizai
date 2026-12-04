@@ -67,10 +67,11 @@ Status: Draft
 
 ## 转场与窗口
 
-- 页面切换（书架 ↔ 工作区）：入页淡入 + 8pt 上移，200ms ease-out；旧页立刻移除，不做交错淡出（避免快速来回时出现两棵同 key 子树）。
-- 进书共享元素：卡片书名从书架位置飞到编辑器顶栏的笔记本名（自绘 Overlay 飞行，
-  260ms ease-in-out，逐帧重测落点），弥补门控切页没有 Navigator Hero 的缺口
-  （`lib/ui/book_flight.dart`）。
+- 页面切换（书架 ↔ 工作区）：两层是 `Navigator.pages` 的两个 Route，路由转场
+  无淡入/上移/滑动，避免干扰共享元素；书架作为底层 Route 保留在树中。
+- 进书共享元素：Flutter `Hero`，tag 为 `zz-book-title:<notebookId>`；书架卡片
+  书名与编辑器顶栏笔记本名配对，点书/返回都会飞。系统返回键由外层 `PopScope`
+  转发给内层 Navigator，Shell/FocusView 按「沉浸 → Drawer → 回书架」分级消费。
 - 侧边栏显隐：宽度过渡 200ms，收起后整体移出树（不占焦点/读屏）。
 - macOS 为无边框整窗：透明标题栏 + fullSizeContentView，Flutter 顶部让出 30pt，红黄绿按钮浮在内容上。
 
