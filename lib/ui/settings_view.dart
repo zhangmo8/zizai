@@ -32,18 +32,43 @@ import 'export_dialog.dart';
 import 'theme/incipit_palette.dart';
 import 'zz.dart';
 
-/// 常见中文字体候选（「系统默认」= 空串）。跨端一致的字体枚举无官方 API，
-/// 预设列表 + 编辑器回退系统字体兜底（style.md §4）。
-const List<String> kFontChoices = [
-  '',
-  'PingFang SC',
-  'Heiti SC',
-  'Songti SC',
-  'Kaiti SC',
-  'Noto Sans CJK SC',
-  'Microsoft YaHei',
-  'SimSun',
-];
+/// 中文字体候选（首项「系统默认」= 空串）。跨端一致的字体枚举无官方 API，
+/// 按平台给一份预设 + 回退链兜底（style.md §4）。
+///
+/// 必须按平台分：旧版列表把 PingFang / Heiti / Kaiti（macOS 独有）与
+/// Microsoft YaHei / SimSun（Windows 独有）混在一起，在另一端选中会因
+/// 字体不存在而回退到系统默认，用户以为设置生效了其实没有。
+List<String> get kFontChoices {
+  if (isWindows) {
+    return const [
+      '',
+      'Microsoft YaHei UI',
+      'Microsoft YaHei',
+      'SimSun',
+      'KaiTi',
+      'FangSong',
+      'Noto Sans CJK SC',
+      'Noto Serif CJK SC',
+    ];
+  }
+  if (isLinuxPlatform) {
+    return const [
+      '',
+      'Noto Sans CJK SC',
+      'Noto Serif CJK SC',
+      'Source Han Sans SC',
+      'Source Han Serif SC',
+    ];
+  }
+  return const [
+    '',
+    'PingFang SC',
+    'Heiti SC',
+    'Songti SC',
+    'Kaiti SC',
+    'Noto Sans CJK SC',
+  ];
+}
 
 /// 导出实现签名（桌面保存对话框 / Android 分享；测试可注入）。
 typedef ExportHandler = Future<void> Function(Document doc, String plainText);
@@ -332,12 +357,13 @@ class _SettingsViewState extends State<SettingsView> {
         children: [
           _row('主题', _themePicker()),
           _row('强调色', _accentPicker()),
-          _row('字体', _fontPicker()),
+          _row('界面字体', _uiFontPicker()),
         ],
       ),
       _SettingsGroup(
         label: '编辑器',
         children: [
+          _row('正文字体', _fontPicker()),
           _row(
             '字号',
             _slider(
@@ -678,12 +704,27 @@ class _SettingsViewState extends State<SettingsView> {
     );
   }
 
+  /// 界面字体：作用于菜单、侧边栏、设置页等所有非编辑器文字。
+  /// 空串 = 内置跨平台栈（见 typography.dart 的 zzUiFamily / zzUiFallback）。
+  Widget _uiFontPicker() {
+    return ZzSelect<String>(
+      value: _s.uiFontFamily,
+      display: _s.uiFontFamily.isEmpty ? '系统默认' : _s.uiFontFamily,
+      options: [
+        for (final f in kFontChoices) (label: f.isEmpty ? '系统默认' : f, value: f),
+      ],
+      onChanged: (v) => _update(_s.copyWith(uiFontFamily: v)),
+    );
+  }
+
+  /// 编辑器正文字体；空串 = 跟随界面字体。
   Widget _fontPicker() {
     return ZzSelect<String>(
       value: _s.fontFamily,
-      display: _s.fontFamily.isEmpty ? '系统默认' : _s.fontFamily,
+      display: _s.fontFamily.isEmpty ? '跟随界面字体' : _s.fontFamily,
       options: [
-        for (final f in kFontChoices) (label: f.isEmpty ? '系统默认' : f, value: f),
+        for (final f in kFontChoices)
+          (label: f.isEmpty ? '跟随界面字体' : f, value: f),
       ],
       onChanged: (v) => _update(_s.copyWith(fontFamily: v)),
     );
@@ -723,6 +764,7 @@ class _SettingsViewState extends State<SettingsView> {
   /// 示例文本预览：字号/行距/字体实时作用于编辑器同款样式。
   Widget _preview() {
     final s = _s;
+    final themeStyle = Theme.of(context).textTheme.bodyMedium;
     return Container(
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -736,7 +778,12 @@ class _SettingsViewState extends State<SettingsView> {
         style: TextStyle(
           fontSize: s.fontSize,
           height: s.lineHeight,
-          fontFamily: s.fontFamily.isEmpty ? null : s.fontFamily,
+          fontFamily: s.fontFamily.isEmpty
+              ? themeStyle?.fontFamily
+              : s.fontFamily,
+          fontFamilyFallback: s.fontFamily.isEmpty
+              ? themeStyle?.fontFamilyFallback
+              : null,
         ),
       ),
     );

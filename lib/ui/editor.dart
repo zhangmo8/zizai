@@ -2191,12 +2191,18 @@ class _EditorViewState extends State<EditorView> {
   q.DefaultStyles _buildStyles(m.Settings s) {
     final colors = Theme.of(context).colorScheme;
     final appColors = appColorsOf(context);
+    // 正文：用户选了字体就用；没选则跟随界面字体（而不是引擎默认——
+    // Windows 上引擎默认无 CJK，正文会乱码）。
+    final themeFont = Theme.of(context).textTheme.bodyMedium?.fontFamily;
+    final themeFallback =
+        Theme.of(context).textTheme.bodyMedium?.fontFamilyFallback;
     final base = TextStyle(
       fontSize: s.fontSize,
       height: s.lineHeight,
       color: colors.onSurface,
       letterSpacing: -0.12,
-      fontFamily: s.fontFamily.isEmpty ? null : s.fontFamily,
+      fontFamily: s.fontFamily.isEmpty ? themeFont : s.fontFamily,
+      fontFamilyFallback: s.fontFamily.isEmpty ? themeFallback : null,
       decoration: TextDecoration.none,
     );
     TextStyle header(double size) => base.copyWith(
@@ -2205,10 +2211,10 @@ class _EditorViewState extends State<EditorView> {
       fontWeight: FontWeight.w700,
       letterSpacing: 0.2,
       // 标题走衬线（用户显式选字体时尊重用户设置），正文保持无衬线。
-      fontFamily: s.fontFamily.isEmpty ? 'Songti SC' : s.fontFamily,
-      fontFamilyFallback: s.fontFamily.isEmpty
-          ? const ['SimSun', 'Noto Serif CJK SC', 'serif']
-          : null,
+      // 回退链里 SimSun 放最后：Windows 小字号下 SimSun 走内嵌点阵，
+      // 视觉上就是「锯齿感」，优先用矢量 CJK 衬线字体。
+      fontFamily: s.fontFamily.isEmpty ? zzSerifFamily : s.fontFamily,
+      fontFamilyFallback: s.fontFamily.isEmpty ? zzSerifFallback : null,
     );
     final mono = base.copyWith(
       fontSize: s.fontSize - 1.5,

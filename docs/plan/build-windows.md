@@ -97,5 +97,6 @@ makensis \
 | `flutter build windows` 报缺少 MSVC 工具链 | 装 VS2022「使用 C++ 的桌面开发」；`flutter doctor -v` 确认 `Visual Studio` 项为 ✔ |
 | `makensis: command not found` | NSIS 未进 PATH（choco 装的默认在 `C:\Program Files (x86)\NSIS`，手动加入） |
 | makensis 收到被改写的 `/D...` 参数 | Git Bash 下先 `export MSYS2_ARG_CONV_EXCL="*"` |
+| setup.exe 向导里的中文全是乱码/问号 | `zi_zai_installer.nsi` **必须保留 UTF-8 BOM**。NSIS 对无 BOM 的源文件按系统 ANSI 代码页解析，CI runner 是 en-US（Windows-1252），UTF-8 中文会被打碎；`Unicode true` 只控制输出、不控制源文件解码。编辑器「以 UTF-8 保存」时注意别勾选「去掉 BOM」 |
 | 自更新提示文件被占用 | 安装器会先退出应用再「改名腾位」；若仍失败，确认没有残留 `zi_zai.exe` 进程 |
 | setup.exe 被杀毒软件拦截 | 未签名自用包，Windows SmartScreen 提示时选「仍要运行」；正式分发建议签 EV 证书（超出本任务范围） |

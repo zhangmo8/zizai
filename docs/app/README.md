@@ -98,7 +98,8 @@ CREATE TABLE last_open (
 );
 ```
 
-- settings 键：`theme` / `fontFamily` / `fontSize` / `lineHeight` / `countPunctuation` / `focusDim`
+- settings 键：`theme` / `fontFamily`（编辑器正文）/ `uiFontFamily`（应用 UI）/
+  `fontSize` / `lineHeight` / `countPunctuation` / `focusDim`
   （焦点暗淡）；笔记本目标使用 `notebookGoal.<notebookId>.enabled/words`；`dailyGoal` 仅作未迁移
   笔记本的默认值。UI 状态键：`outline.open` / `notes.open` / `sidebar.volumeView`（分卷展示/平铺）/
   `library.homeView`（书架 grid/list）/ `docsOrder.<notebookId>`（目录正/倒序）/

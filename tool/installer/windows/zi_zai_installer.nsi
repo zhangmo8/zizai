@@ -1,4 +1,4 @@
-; 字在 — Windows 安装向导（NSIS / MUI2）。
+﻿; 字在 — Windows 安装向导（NSIS / MUI2）。
 ;
 ; 双用途：
 ;   1) 首次安装：用户双击 → 经典「下一步 → 安装 → 完成」向导。
@@ -74,8 +74,9 @@ BrandingText " "
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
+; 只提供简体中文：本向导所有自定义文案均为中文，若同时插入 English，
+; 非中文系统会按系统语言选中 English 却仍显示中文自定义文案，出现中英混杂。
 !insertmacro MUI_LANGUAGE "SimpChinese"
-!insertmacro MUI_LANGUAGE "English"
 
 ; ── 安装 ─────────────────────────────────────────────
 Section "Install"

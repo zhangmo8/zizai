@@ -232,6 +232,7 @@ class Settings {
     this.theme = 'system',
     this.accent = 'halo',
     this.fontFamily = '',
+    this.uiFontFamily = '',
     this.fontSize = 18,
     this.lineHeight = 1.8,
     this.dailyGoal = 2000,
@@ -245,8 +246,14 @@ class Settings {
   /// 强调色家族（见 kAccentNames）。
   final String accent;
 
-  /// 空串 = 系统默认字体。
+  /// 编辑器正文字体；空串 = 跟随界面字体。
   final String fontFamily;
+
+  /// 应用界面字体（菜单、设置、侧边栏等所有非编辑器文字）；空串 = 系统默认。
+  /// 这是真正决定 Windows 上中文是否乱码的那一层：ThemeData.fontFamily 为 null
+  时引擎默认字体清单不含 CJK，Windows 上会落到无中文字形的 Segoe UI。
+  final String uiFontFamily;
+
   final double fontSize;
   final double lineHeight;
 
@@ -263,6 +270,7 @@ class Settings {
     'theme': theme,
     'accent': accent,
     'fontFamily': fontFamily,
+    'uiFontFamily': uiFontFamily,
     'fontSize': fontSize.toString(),
     'lineHeight': lineHeight.toString(),
     'dailyGoal': dailyGoal.toString(),
@@ -274,6 +282,7 @@ class Settings {
     String? theme,
     String? accent,
     String? fontFamily,
+    String? uiFontFamily,
     double? fontSize,
     double? lineHeight,
     int? dailyGoal,
@@ -283,6 +292,7 @@ class Settings {
     theme: theme ?? this.theme,
     accent: accent ?? this.accent,
     fontFamily: fontFamily ?? this.fontFamily,
+    uiFontFamily: uiFontFamily ?? this.uiFontFamily,
     fontSize: fontSize ?? this.fontSize,
     lineHeight: lineHeight ?? this.lineHeight,
     dailyGoal: dailyGoal ?? this.dailyGoal,
@@ -311,6 +321,7 @@ class Settings {
           : 'system',
       accent: kAccentNames.contains(accent) ? accent! : 'halo',
       fontFamily: kv['fontFamily'] ?? '',
+      uiFontFamily: kv['uiFontFamily'] ?? '',
       fontSize: parseD('fontSize', 18, 12, 28),
       lineHeight: parseD('lineHeight', 1.8, 1.2, 2.4),
       dailyGoal: parseI('dailyGoal', 2000, 100, 50000),

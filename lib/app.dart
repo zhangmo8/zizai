@@ -18,6 +18,7 @@ import 'state/settings_controller.dart';
 import 'ui/library_home.dart';
 import 'ui/shell.dart';
 import 'ui/theme/incipit_palette.dart';
+import 'ui/typography.dart' show zzUiFallback, zzUiFamily, zzUiFontFamily;
 import 'ui/zz.dart' show showZzToast;
 import 'util/platform.dart' show isMacOS, isRunningInFlutterTest;
 
@@ -262,17 +263,27 @@ AppColors appColorsOf(BuildContext context) =>
     Theme.of(context).extension<AppColors>() ?? _fallbackAppColors;
 
 abstract final class AppTheme {
-  static ThemeData light({AccentFamily accent = AccentFamily.halo}) =>
-      _build(daybreakPalette, accent);
+  static ThemeData light({
+    AccentFamily accent = AccentFamily.halo,
+    String uiFontFamily = '',
+  }) => _build(daybreakPalette, accent, uiFontFamily);
 
-  static ThemeData dark({AccentFamily accent = AccentFamily.halo}) =>
-      _build(starfieldPalette, accent);
+  static ThemeData dark({
+    AccentFamily accent = AccentFamily.halo,
+    String uiFontFamily = '',
+  }) => _build(starfieldPalette, accent, uiFontFamily);
 
-  static ThemeData _build(IncipitPalette p, AccentFamily accent) {
+  static ThemeData _build(
+    IncipitPalette p,
+    AccentFamily accent,
+    String uiFontFamily,
+  ) {
     final family = p.family(accent);
     final hover = p.ink(0.08);
     final pressed = p.ink(0.12);
     final selectedInk = family.surface;
+    final resolvedUiFont = zzUiFontFamily(uiFontFamily);
+    final useBuiltinFallback = resolvedUiFont == zzUiFamily;
 
     final scheme = ColorScheme(
       brightness: p.dark ? Brightness.dark : Brightness.light,
@@ -337,10 +348,13 @@ abstract final class AppTheme {
         ),
         contentTextStyle: TextStyle(fontSize: 13, color: p.textMuted),
       ),
-      fontFamily: null,
-      textTheme: const TextTheme().apply(
-        bodyColor: p.textPrimary,
-        displayColor: p.textPrimary,
+      fontFamily: resolvedUiFont,
+      textTheme: _applyTextFallback(
+        const TextTheme().apply(
+          bodyColor: p.textPrimary,
+          displayColor: p.textPrimary,
+        ),
+        fallback: useBuiltinFallback ? zzUiFallback : null,
       ),
       iconTheme: IconThemeData(color: p.textMuted, size: 18),
       dividerTheme: DividerThemeData(
@@ -438,11 +452,12 @@ class ZiZaiApp extends StatelessWidget {
       listenable: settings,
       builder: (context, _) {
         final accent = accentFromName(settings.settings.accent);
+        final uiFontFamily = settings.settings.uiFontFamily;
         return MaterialApp(
           title: '字在',
           debugShowCheckedModeBanner: false,
-          theme: AppTheme.light(accent: accent),
-          darkTheme: AppTheme.dark(accent: accent),
+          theme: AppTheme.light(accent: accent, uiFontFamily: uiFontFamily),
+          darkTheme: AppTheme.dark(accent: accent, uiFontFamily: uiFontFamily),
           themeMode: settings.themeMode,
           // macOS 无边框整窗：内容铺到标题栏下方，顶部留出红黄绿按钮的高度。
           builder: (context, child) =>
@@ -459,6 +474,36 @@ class ZiZaiApp extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  /// 给 TextTheme 的每个 style 注入字体回退链。
+  ///
+  /// [ThemeData] 只有 `fontFamily` 没有 `fontFamilyFallback`；不注入的话
+  /// Windows 上中文会因首选字体无字形而落到引擎默认（Segoe UI，无 CJK）。
+  static TextTheme _applyTextFallback(
+    TextTheme base, {
+    List<String>? fallback,
+  }) {
+    if (fallback == null || fallback.isEmpty) return base;
+    TextStyle patch(TextStyle? style) =>
+        (style ?? const TextStyle()).copyWith(fontFamilyFallback: fallback);
+    return base.copyWith(
+      displayLarge: patch(base.displayLarge),
+      displayMedium: patch(base.displayMedium),
+      displaySmall: patch(base.displaySmall),
+      headlineLarge: patch(base.headlineLarge),
+      headlineMedium: patch(base.headlineMedium),
+      headlineSmall: patch(base.headlineSmall),
+      titleLarge: patch(base.titleLarge),
+      titleMedium: patch(base.titleMedium),
+      titleSmall: patch(base.titleSmall),
+      bodyLarge: patch(base.bodyLarge),
+      bodyMedium: patch(base.bodyMedium),
+      bodySmall: patch(base.bodySmall),
+      labelLarge: patch(base.labelLarge),
+      labelMedium: patch(base.labelMedium),
+      labelSmall: patch(base.labelSmall),
     );
   }
 }

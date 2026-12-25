@@ -254,6 +254,13 @@ jobs:
         run: |
           app_version="${TAG#v}"
           mkdir -p build/installer
+          # NSIS 对无 BOM 的 .nsi 按系统 ANSI 代码页解析；runner 是 en-US，
+          # UTF-8 中文会被打碎成乱码。打包前守住 BOM，避免发出乱码安装包。
+          nsi=tool/installer/windows/zi_zai_installer.nsi
+          if [ "$(head -c 3 "$nsi" | od -An -tx1 | tr -d ' \n')" != "efbbbf" ]; then
+            echo "::error::$nsi 缺少 UTF-8 BOM，makensis 会把中文编译成乱码；请以 UTF-8 with BOM 保存"
+            exit 1
+          fi
           # 传绝对路径，避免 NSIS 对 Icon/File 相对路径的解析基准不一致
           # （Icon 按脚本目录、File 按工作目录）。/D 值不会被 MSYS2 改写。
           makensis \
