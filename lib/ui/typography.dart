@@ -12,7 +12,7 @@ import 'package:flutter/painting.dart';
 /// 不含 CJK，中文会因字形缺失而显示为豆腐块或问号。这里显式给出一个
 /// 「macOS 命中 PingFang / Windows 命中 YaHei」的栈，两端都不依赖运气。
 const String zzUiFamily = 'PingFang SC';
-const List<String> zzUiFallback = const [
+const List<String> zzUiFallback = [
   'Microsoft YaHei UI',
   'Microsoft YaHei',
   'Noto Sans CJK SC',

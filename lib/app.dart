@@ -410,6 +410,36 @@ abstract final class AppTheme {
       ),
     );
   }
+
+  /// 给 TextTheme 的每个 style 注入字体回退链。
+  ///
+  /// [ThemeData] 只有 `fontFamily` 没有 `fontFamilyFallback`；不注入的话
+  /// Windows 上中文会因首选字体无字形而落到引擎默认（Segoe UI，无 CJK）。
+  static TextTheme _applyTextFallback(
+    TextTheme base, {
+    List<String>? fallback,
+  }) {
+    if (fallback == null || fallback.isEmpty) return base;
+    TextStyle patch(TextStyle? style) =>
+        (style ?? const TextStyle()).copyWith(fontFamilyFallback: fallback);
+    return base.copyWith(
+      displayLarge: patch(base.displayLarge),
+      displayMedium: patch(base.displayMedium),
+      displaySmall: patch(base.displaySmall),
+      headlineLarge: patch(base.headlineLarge),
+      headlineMedium: patch(base.headlineMedium),
+      headlineSmall: patch(base.headlineSmall),
+      titleLarge: patch(base.titleLarge),
+      titleMedium: patch(base.titleMedium),
+      titleSmall: patch(base.titleSmall),
+      bodyLarge: patch(base.bodyLarge),
+      bodyMedium: patch(base.bodyMedium),
+      bodySmall: patch(base.bodySmall),
+      labelLarge: patch(base.labelLarge),
+      labelMedium: patch(base.labelMedium),
+      labelSmall: patch(base.labelSmall),
+    );
+  }
 }
 
 class ZiZaiApp extends StatelessWidget {
@@ -477,35 +507,6 @@ class ZiZaiApp extends StatelessWidget {
     );
   }
 
-  /// 给 TextTheme 的每个 style 注入字体回退链。
-  ///
-  /// [ThemeData] 只有 `fontFamily` 没有 `fontFamilyFallback`；不注入的话
-  /// Windows 上中文会因首选字体无字形而落到引擎默认（Segoe UI，无 CJK）。
-  static TextTheme _applyTextFallback(
-    TextTheme base, {
-    List<String>? fallback,
-  }) {
-    if (fallback == null || fallback.isEmpty) return base;
-    TextStyle patch(TextStyle? style) =>
-        (style ?? const TextStyle()).copyWith(fontFamilyFallback: fallback);
-    return base.copyWith(
-      displayLarge: patch(base.displayLarge),
-      displayMedium: patch(base.displayMedium),
-      displaySmall: patch(base.displaySmall),
-      headlineLarge: patch(base.headlineLarge),
-      headlineMedium: patch(base.headlineMedium),
-      headlineSmall: patch(base.headlineSmall),
-      titleLarge: patch(base.titleLarge),
-      titleMedium: patch(base.titleMedium),
-      titleSmall: patch(base.titleSmall),
-      bodyLarge: patch(base.bodyLarge),
-      bodyMedium: patch(base.bodyMedium),
-      bodySmall: patch(base.bodySmall),
-      labelLarge: patch(base.labelLarge),
-      labelMedium: patch(base.labelMedium),
-      labelSmall: patch(base.labelSmall),
-    );
-  }
 }
 
 /// macOS 窗口 chrome：主窗口开启了 `fullSizeContentView`（见

@@ -251,7 +251,7 @@ class Settings {
 
   /// 应用界面字体（菜单、设置、侧边栏等所有非编辑器文字）；空串 = 系统默认。
   /// 这是真正决定 Windows 上中文是否乱码的那一层：ThemeData.fontFamily 为 null
-  时引擎默认字体清单不含 CJK，Windows 上会落到无中文字形的 Segoe UI。
+  /// 时引擎默认字体清单不含 CJK，Windows 上会落到无中文字形的 Segoe UI。
   final String uiFontFamily;
 
   final double fontSize;
